@@ -104,6 +104,7 @@ class CurveInteract : public OFX::OverlayInteract {
     if (!_effect) return;
     try {
       addParamToSlaveTo(_effect->fetchChoiceParam("easing"));
+      addParamToSlaveTo(_effect->fetchDoubleParam("springBounce"));
       addParamToSlaveTo(_effect->fetchDoubleParam("easeX1"));
       addParamToSlaveTo(_effect->fetchDoubleParam("easeY1"));
       addParamToSlaveTo(_effect->fetchDoubleParam("easeX2"));
@@ -1334,7 +1335,8 @@ class CurveInteract : public OFX::OverlayInteract {
       if (out.pixelScale.y <= 0.0) out.pixelScale.y = 1.0;
 
       AnimParams& a = out.anim;
-      a.in.easing = Easing(std::clamp(getChoice(_effect, "easing"), 0, 4));
+      a.in.easing = Easing(std::clamp(getChoice(_effect, "easing"), 0, 5));
+      a.in.bezier.springBounce = float(getD(_effect, "springBounce", time));
       a.in.bezier.x1 = float(getD(_effect, "easeX1", time));
       a.in.bezier.y1 = float(getD(_effect, "easeY1", time));
       a.in.bezier.x2 = float(getD(_effect, "easeX2", time));

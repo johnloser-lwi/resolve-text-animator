@@ -15,7 +15,9 @@
 //     --strip N                                 N frames of the entrance, stacked
 //     --size-px WxH                             frame size (default 1920x1080)
 //     --time                                    report how long drawing took
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -154,7 +156,42 @@ int main(int argc, char** argv) {
           "separate picks leave the spaces between alone");
     check(rta::selectionTextPositions("Ab cd e", {4, 99}) == std::vector<int>({6}),
           "numbers past the text are ignored");
-    std::printf("%s\n", fails ? "SELFTEST FAILURES" : "all styling checks pass");
+
+    // Spring easing: settles exactly, overshoots by its Bounce, wobbles back.
+    auto spring = [](float t, float bounce) {
+      rta::BezierEasing b;
+      b.springBounce = bounce;
+      return rta::applyEasing(t, rta::Easing::Spring, b);
+    };
+    auto peakAndDip = [&](float bounce, float* peak, float* dip, float* step) {
+      *peak = 0.0f;
+      *dip = 2.0f;
+      *step = 0.0f;
+      bool passed = false;
+      float prev = 0.0f;
+      for (int i = 0; i <= 2000; ++i) {
+        const float e = spring(i / 2000.0f, bounce);
+        *step = std::max(*step, std::fabs(e - prev));
+        prev = e;
+        *peak = std::max(*peak, e);
+        if (e > 1.0f) passed = true;
+        if (passed && *peak > 1.0f && e < *dip) *dip = e;
+      }
+    };
+    bool ends = true;
+    for (float b : {0.0f, 0.1f, 0.25f, 0.5f, 0.8f, 0.95f})
+      ends = ends && std::fabs(spring(0.0f, b)) < 1e-6f && std::fabs(spring(1.0f, b) - 1.0f) < 1e-5f;
+    check(ends, "a spring starts on 0 and comes to rest exactly on 1");
+    float peak, dip, step;
+    peakAndDip(0.22f, &peak, &dip, &step);
+    check(std::fabs(peak - 1.22f) < 0.01f, "Bounce 0.22 overshoots by 22%");
+    check(step < 0.01f, "the curve is smooth (no jump between samples)");
+    peakAndDip(0.0f, &peak, &dip, &step);
+    check(peak < 1.0005f, "Bounce 0 arrives without passing the end");
+    peakAndDip(0.5f, &peak, &dip, &step);
+    check(std::fabs(peak - 1.5f) < 0.01f && dip < 0.8f,
+          "Bounce 0.5 overshoots by half, then swings back short");
+    std::printf("%s\n", fails ? "SELFTEST FAILURES" : "all checks pass");
     return fails ? 1 : 0;
   }
   if (!std::strcmp(argv[1], "--fonts")) {

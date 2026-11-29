@@ -349,6 +349,7 @@ const LayoutEntry kLayout[] = {
     {"startBlurSamples", kSecIn, "inMotion"},
     {"inEasing", kSecIn, nullptr},
     {"easing", kSecIn, "inEasing"},
+    {"springBounce", kSecIn, "inEasing"},
     {"showCurveEditor", kSecIn, "inEasing"},
     {"easeX1", kSecIn, "inEasing"},
     {"easeY1", kSecIn, "inEasing"},
@@ -374,6 +375,7 @@ const LayoutEntry kLayout[] = {
     {"outStartRotation", kSecOut, "outMotion"},
     {"outStartBlur", kSecOut, "outMotion"},
     {"outEasing", kSecOut, "outMotion"},
+    {"outSpringBounce", kSecOut, "outMotion"},
     // Order
     {"orderMain", kSecOrder, nullptr},
     {"order", kSecOrder, "orderMain"},
@@ -614,6 +616,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     _groupMode = fetchChoiceParam("groupMode");
     _animation = fetchChoiceParam("animation");
     _easing = fetchChoiceParam("easing");
+    _springBounce = fetchDoubleParam("springBounce");
     _order = fetchChoiceParam("order");
     _manualOrder = fetchStringParam("manualOrder");
     _revealStart = fetchIntParam("revealStart");
@@ -650,6 +653,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     _outGroupMode = fetchChoiceParam("outGroupMode");
     _outAnimation = fetchChoiceParam("outAnimation");
     _outEasing = fetchChoiceParam("outEasing");
+    _outSpringBounce = fetchDoubleParam("outSpringBounce");
     _outOrder = fetchChoiceParam("outOrder");
     _outLineOrder = fetchChoiceParam("outLineOrder");
     _outRandomSeed = fetchIntParam("outRandomSeed");
@@ -933,6 +937,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     // introduces a run of elements; with one per clip it IS Start At, so showing
     // it invites the two to disagree.
     bool noOverrides = false, oneElement = false, textOn = false, macro = false;
+    bool springIn = false, springOut = false;
     try {
       std::string m, sp;
       _mergeAt->getValue(m);
@@ -941,6 +946,11 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
       oneElement = _singleElement->getValue();
       textOn = _textEnable->getValue();
       macro = _macroLayout && _macroLayout->getValue();
+      int e = 0;
+      _easing->getValue(e);
+      springIn = e == int(rta::Easing::Spring);
+      _outEasing->getValue(e);
+      springOut = e == int(rta::Easing::Spring);
     } catch (...) {
     }
     for (int i = 0; i < kLayoutCount; ++i) {
@@ -952,6 +962,9 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
       if (!hidden) {
         if (std::strcmp(name, "clearOverrides") == 0) hidden = noOverrides;
         else if (std::strcmp(name, "revealEnd") == 0) hidden = oneElement;
+        // A spring's bounce, only while that stage's easing is Spring
+        else if (std::strcmp(name, "springBounce") == 0) hidden = !springIn;
+        else if (std::strcmp(name, "outSpringBounce") == 0) hidden = !springOut;
         else if (std::strcmp(name, "bridgeRadius") == 0) hidden = !_showLegacyPad;
         // Retired: defined so old projects load, never shown.
         else if (std::strcmp(name, "startBlurSamples") == 0 || std::strcmp(name, "minBlobArea") == 0)
@@ -1516,6 +1529,8 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
       syncVisibility();
       return;
     }
+    // Picking Spring shows its Bounce. No return: nothing else here reacts to it.
+    if (name == "easing" || name == "outEasing") syncVisibility();
     if (name == rta::kParamClickMode) {
       // Picking an order that nothing reads would look broken, so the Order
       // mode switches Order to Manual with it; Order and Link work on the
@@ -1721,6 +1736,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
   OFX::BooleanParam *_enableIn, *_enableOut, *_linkOut, *_mirrorOut;
   OFX::DoubleParam *_outOffset, *_clipLengthOverride;
   OFX::ChoiceParam *_outGroupMode, *_outAnimation, *_outEasing, *_outOrder, *_outLineOrder;
+  OFX::DoubleParam *_springBounce = nullptr, *_outSpringBounce = nullptr;
   OFX::IntParam* _outRandomSeed;
   OFX::DoubleParam *_outDuration, *_outStagger, *_outSlideDistance, *_outSlideAngle;
   OFX::DoubleParam *_outStartScale, *_outStartRotation, *_outStartBlur;
@@ -1897,7 +1913,8 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
 
   rta::StageSettings& in = anim.in;
   in.animation = rta::Animation(choiceAt(_animation, args.time, 0, 1));
-  in.easing = rta::Easing(choiceAt(_easing, args.time, 0, 4));
+  in.easing = rta::Easing(choiceAt(_easing, args.time, 0, 5));
+  in.bezier.springBounce = float(_springBounce->getValueAtTime(args.time));
   in.bezier.x1 = float(_easeX1->getValueAtTime(args.time));
   in.bezier.y1 = float(_easeY1->getValueAtTime(args.time));
   in.bezier.x2 = float(_easeX2->getValueAtTime(args.time));
@@ -1938,8 +1955,9 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     rta::StageSettings& o = anim.out;
     outMode = rta::GroupMode(choiceAt(_outGroupMode, args.time, 0, 3));
     o.animation = rta::Animation(choiceAt(_outAnimation, args.time, 0, 1));
-    o.easing = rta::Easing(choiceAt(_outEasing, args.time, 0, 4));
+    o.easing = rta::Easing(choiceAt(_outEasing, args.time, 0, 5));
     o.bezier = in.bezier;  // the curve editor shapes a single custom curve
+    o.bezier.springBounce = float(_outSpringBounce->getValueAtTime(args.time));
     o.order = rta::Order(choiceAt(_outOrder, args.time, 0, 4));
     o.manualOrder = in.manualOrder;  // one written sequence serves both stages
     o.lineOrder = rta::LineOrder(choiceAt(_outLineOrder, args.time, 0, 1));
@@ -3398,7 +3416,20 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->appendOption("Cubic Out");
     p->appendOption("Back Out");
     p->appendOption("Custom (curve editor)");
+    p->appendOption("Spring");
     p->setDefault(2);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("springBounce");
+    p->setLabels("Bounce", "Bounce", "Spring Bounce");
+    p->setHint("Spring only. How far the first swing carries past the end, as a fraction of the way "
+        "travelled: 0.25 overshoots by a quarter, swings back by a quarter of that, and so on, "
+        "coming to rest by the end of the Duration. 0 arrives without passing it. Higher "
+        "bounces wobble more times in the same Duration.");
+    p->setRange(0.0, 0.95);
+    p->setDisplayRange(0.0, 0.8);
+    p->setDefault(0.25);
     addParam(page, p);
   }
   {
@@ -3578,7 +3609,20 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->appendOption("Cubic Out");
     p->appendOption("Back Out");
     p->appendOption("Custom (curve editor)");
+    p->appendOption("Spring");
     p->setDefault(2);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("outSpringBounce");
+    p->setLabels("Out Bounce", "Out Bounce", "Out Spring Bounce");
+    p->setHint("Spring only. How far the first swing carries past the end, as a fraction of the way "
+        "travelled: 0.25 overshoots by a quarter, swings back by a quarter of that, and so on, "
+        "coming to rest by the end of the Duration. 0 arrives without passing it. Higher "
+        "bounces wobble more times in the same Duration.");
+    p->setRange(0.0, 0.95);
+    p->setDisplayRange(0.0, 0.8);
+    p->setDefault(0.25);
     addParam(page, p);
   }
 

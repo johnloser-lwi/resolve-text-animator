@@ -165,8 +165,8 @@ on-screen controls on the Edit page.
 | Tab | Groups and controls |
 |---|---|
 | **Text** | **Text**: Use This Text, Input (Replace / Text Over Input), Text, Font, Style, Size, Color, Tracking, Line Spacing · **Layout**: Center, Horizontal and Vertical Anchor, Justify, Wrap Width · **Outline**: on/off, colour, thickness · **Shadow**: on/off, colour, offset, softness · **Background**: on/off, colour, padding, corner radius, a box per line or one round all · **Character Styling**: Selected Characters, Select All / None, and the selection's Font, Style, Size, Color, Tracking and Baseline Shift; Clear Selected / All Styling. Off, only the switch shows |
-| **In** | **Setup**: In Animation, Animate By (Character / Word / Line / Object), Animation (Fade, Slide + Fade) · **Timing**: Set Start to Playhead, Start / Duration / Stagger (**frames**, from the clip's first frame; fractional stagger allowed), Stagger by Length · **Motion**: Distance Units (% of Frame Height, % of Text Height, Pixels), Slide Distance / Angle (90° rises from below), Start Scale / Rotation / Blur · **Easing**: Easing (Linear, Smoothstep, Cubic Out, Back Out, Custom), Show Curve Editor, Curve X1–Y2 |
-| **Out** | **Setup**: Out Animation, Link to In, Mirror, Out Animate By, Out Animation Type · **Timing**: Set End to Playhead, End Offset (frames before the clip end at which it finishes), Clip Length Override, Out Duration / Stagger · **Motion**: Out Slide Distance / Angle, Out End Scale / Rotation / Blur, Out Easing. All but the first three apply only with Link to In off |
+| **In** | **Setup**: In Animation, Animate By (Character / Word / Line / Object), Animation (Fade, Slide + Fade) · **Timing**: Set Start to Playhead, Start / Duration / Stagger (**frames**, from the clip's first frame; fractional stagger allowed), Stagger by Length · **Motion**: Distance Units (% of Frame Height, % of Text Height, Pixels), Slide Distance / Angle (90° rises from below), Start Scale / Rotation / Blur · **Easing**: Easing (Linear, Smoothstep, Cubic Out, Back Out, Custom, Spring), Bounce (Spring only), Show Curve Editor, Curve X1–Y2 |
+| **Out** | **Setup**: Out Animation, Link to In, Mirror, Out Animate By, Out Animation Type · **Timing**: Set End to Playhead, End Offset (frames before the clip end at which it finishes), Clip Length Override, Out Duration / Stagger · **Motion**: Out Slide Distance / Angle, Out End Scale / Rotation / Blur, Out Easing, Out Bounce. All but the first three apply only with Link to In off |
 | **Order** | **Order**: Order (Forward, Reverse, Center Out, Random, Manual), Line Order, Random Seed, Manual Order · **Links**: Link Elements · **Sequence**: Sequence · **Reveal Range**: Start At / End At Element, One Element Per Clip, Isolate · **Out Order**: the exit's own Order, Line Order and Random Seed |
 | **Detect** | **Detection**: Alpha Threshold, Word Gap, Character Gap, Character Padding, Min Mark Size, Auto Italic, Italic Slant, Reference Text · **Overrides**: Merge At, Split Before, Clear Overrides |
 | **Spacing** | **Tracking**: Offset, Anchor · **Line Spacing**: Offset, Anchor |
@@ -405,6 +405,19 @@ travel it did at 1080p.
 *% of Text Height* additionally survives a font-size change, which *% of Frame
 Height* does not. *Pixels* is kept for when you want an exact,
 resolution-dependent value.
+
+### Spring easing
+
+**Spring** is a damped spring: the unit shoots past where it lands, swings back,
+and settles, each swing smaller than the last. **Bounce** is how far the first
+swing goes, as a fraction of the distance travelled -- 0.25 overshoots by a
+quarter and comes back short by about a sixteenth; 0 arrives without passing it.
+The spring comes to rest by the end of **Duration**, so a higher bounce wobbles
+more times in the same time rather than running long; give a bouncy spring a
+longer Duration than a curve would need (40-50 frames reads naturally at 60 fps).
+Opacity follows the same curve but never passes 100%, so the fade finishes as the
+unit first reaches its place. On the Out stage the spring runs backwards: the
+unit winds up before it leaves. Each stage has its own Bounce.
 
 ### Curve editor
 

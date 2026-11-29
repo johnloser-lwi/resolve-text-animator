@@ -25,6 +25,7 @@ const char* easingName(Easing e) {
     case Easing::CubicOut: return "CUBIC OUT";
     case Easing::BackOut: return "BACK OUT";
     case Easing::Custom: return "CUSTOM";
+    case Easing::Spring: return "SPRING";
   }
   return "";
 }

@@ -149,7 +149,8 @@ the user sees their values in the Inspector.
 | `startScale` | double | 1 | 0.01-10 | Scale it starts at: 0.3 grows in, 1.5 shrinks in. |
 | `startRotation` | double | 0 | degrees | Rotation it starts at, about its own centre. |
 | `startBlur` | double | 0 | 0-500, usually 0-5 | Defocus at the start, in Distance Units. |
-| `easing` | choice | 2 | 0 Linear, 1 Smoothstep, 2 Cubic Out, 3 Back Out, 4 Custom | Back Out overshoots (a pop). |
+| `easing` | choice | 2 | 0 Linear, 1 Smoothstep, 2 Cubic Out, 3 Back Out, 4 Custom, 5 Spring | Back Out overshoots once (a pop); Spring bounces and settles. |
+| `springBounce` | double | 0.25 | 0-0.95 | Spring only: the first overshoot as a fraction of the travel (0.22 = 22% past). Settles by the end of `duration`, so give it 40-50 frames. |
 | `easeX1`, `easeY1`, `easeX2`, `easeY2` | double | .25 .1 .25 1 | x 0-1, y -10-10 | Bezier for Custom easing, CSS cubic-bezier style. |
 
 Units are counted in reading order. The entrance lasts
@@ -173,6 +174,7 @@ Units are counted in reading order. The entrance lasts
 | `outStartRotation` | double | 0 | degrees | Unlinked only. Rotation it ends at. |
 | `outStartBlur` | double | 0 | | Unlinked only. Blur it ends at. |
 | `outEasing` | choice | 2 | as easing | Unlinked only. |
+| `outSpringBounce` | double | 0.25 | 0-0.95 | Out Spring only. Runs backwards: winds up before leaving. |
 | `clipLengthOverride` | double | 0 | frames | Only if the host reports no clip length. Leave 0. |
 
 ## Order
@@ -219,6 +221,8 @@ Starting points; adjust to the description, then look at the render.
 | Typewriter | groupMode 0, animation 0, duration 1, stagger 2, easing 0 |
 | Letters cascade from above | groupMode 0, animation 1, slideAngle 270, slideDistance 6, duration 10, stagger 1.5, easing 2 |
 | Pop in | groupMode 1, animation 0, startScale 0.3, duration 10, stagger 3, easing 3 |
+| Bouncy rise (springs up past its place and settles) | groupMode 0 or 1, animation 1, slideAngle 90, slideDistance 6, duration 45, stagger 3, easing 5, springBounce 0.22 |
+| Never still (keeps drifting until it leaves) | a long-settling Spring (duration reaching the exit), or the title's own Transform zoom; avoid a hold where nothing moves |
 | Soft focus pull | groupMode 1, animation 0, startBlur 2, startScale 1.1, duration 18, stagger 4, easing 1 |
 | Whole title fades up together | groupMode 2, animation 1, slideDistance 2, stagger 0, duration 20, easing 1 |
 | Line by line from the left | groupMode 2, animation 1, slideAngle 180, slideDistance 8, duration 14, stagger 6, easing 2 |

@@ -69,6 +69,32 @@ float solveBezierParam(float t, float x1, float x2) {
   return s;
 }
 
+// A damped spring let go at 0, pulled towards 1, that has come to rest by t = 1.
+//
+// The bounce is the first overshoot, which fixes the damping ratio: a spring
+// with ratio z overshoots by exp(-pi z / sqrt(1 - z^2)), so z = -ln b /
+// sqrt(pi^2 + ln^2 b). The stiffness then follows from settling within the
+// stage: the swing's envelope exp(-z w t) is down to 1/500 at t = 1, so a
+// bouncier spring wobbles more times in the same duration rather than running
+// past it. What little is left at t = 1 is blended out, so the curve ends on 1
+// exactly and the unit settles with no jump.
+float springRaw(double t, double z, double w) {
+  const double wd = w * std::sqrt(1.0 - z * z);
+  return float(1.0 - std::exp(-z * w * t) * (std::cos(wd * t) + z * w / wd * std::sin(wd * t)));
+}
+
+float springAt(float t, float bounce) {
+  const double b = std::min(0.95, std::max(0.0, double(bounce)));
+  double z = 0.999;  // no bounce: critically damped, in effect
+  if (b > 1e-4) {
+    const double l = std::log(b);
+    z = std::min(0.999, -l / std::sqrt(3.14159265358979323846 * 3.14159265358979323846 + l * l));
+  }
+  const double w = std::log(500.0) / z;
+  const float end = springRaw(1.0, z, w);
+  return springRaw(t, z, w) + (1.0f - end) * t * t * t;
+}
+
 }  // namespace
 
 float applyEasing(float t, Easing e, const BezierEasing& b) {
@@ -94,6 +120,8 @@ float applyEasing(float t, Easing e, const BezierEasing& b) {
       const float x2 = std::min(1.0f, std::max(0.0f, b.x2));
       return bezierAt(solveBezierParam(t, x1, x2), b.y1, b.y2);
     }
+    case Easing::Spring:
+      return springAt(t, b.springBounce);
   }
   return t;
 }

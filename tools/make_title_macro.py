@@ -67,7 +67,7 @@ PAGES = [
         ("charClearAll", "Clear All Styling"),
         ("showDiagnostics", "Show Detection"),
     ]),
-    ("Animate In", [
+    ("Anim In", [
         ("enableIn", "In Animation"),
         ("groupMode", "Animate By"),
         ("animation", "Animation"),
@@ -83,6 +83,7 @@ PAGES = [
         ("startRotation", "Start Rotation"),
         ("startBlur", "Start Blur"),
         ("easing", "Easing"),
+        ("springBounce", "Bounce"),
         ("showCurveEditor", "Show Curve Editor"),
         ("easeX1", "Curve X1"),
         ("easeY1", "Curve Y1"),
@@ -90,7 +91,7 @@ PAGES = [
         ("easeY2", "Curve Y2"),
         ("showTimeline", "Show Timeline"),
     ]),
-    ("Animate Out", [
+    ("Anim Out", [
         ("enableOut", "Out Animation"),
         ("linkOut", "Link to In"),
         ("mirrorOut", "Mirror"),
@@ -107,6 +108,7 @@ PAGES = [
         ("outStartRotation", "Out End Rotation"),
         ("outStartBlur", "Out End Blur"),
         ("outEasing", "Out Easing"),
+        ("outSpringBounce", "Out Bounce"),
     ]),
     ("Order", [
         ("order", "Order"),

@@ -10,7 +10,7 @@
 namespace rta {
 
 enum class Animation { Fade = 0, SlideFade = 1 };
-enum class Easing { Linear = 0, Smoothstep = 1, CubicOut = 2, BackOut = 3, Custom = 4 };
+enum class Easing { Linear = 0, Smoothstep = 1, CubicOut = 2, BackOut = 3, Custom = 4, Spring = 5 };
 enum class Order { Forward = 0, Reverse = 1, CenterOut = 2, Random = 3, Manual = 4 };
 enum class LineOrder { TopToBottom = 0, BottomToTop = 1 };
 
@@ -20,6 +20,13 @@ enum class LineOrder { TopToBottom = 0, BottomToTop = 1 };
 // are exactly what make a reveal feel snappy.
 struct BezierEasing {
   float x1 = 0.25f, y1 = 0.1f, x2 = 0.25f, y2 = 1.0f;  // ~ CSS "ease"
+
+  // Spring only: how far the first swing carries past the end, as a fraction of
+  // the way travelled -- 0.25 overshoots by a quarter, swings back by a quarter
+  // of that, and so on. 0 arrives without passing it. It rides here with the
+  // curve's other shape so that everything that evaluates an easing -- both
+  // stages, the curve editor -- has it.
+  float springBounce = 0.25f;
 };
 
 // Everything that describes how one stage -- the entrance or the exit -- moves.
