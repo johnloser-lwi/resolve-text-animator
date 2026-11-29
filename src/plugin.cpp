@@ -15,6 +15,7 @@
 
 #include "animator.h"
 #include "button_row.h"
+#include "click_mode.h"
 #include "param_registry.h"
 #include "preset.h"
 #include "preset_io.h"
@@ -27,6 +28,7 @@
 #include "interact/overlay.h"
 #include "lru_budget.h"
 #include "segmentation.h"
+#include "text_engine.h"
 #include "warning_state.h"
 
 #define kPluginName "Text Animator"
@@ -176,14 +178,15 @@ void addParamUI(OFX::PageParamDescriptor* page, T* p) {
 // rows are one Section dropdown.
 //
 // The ids are what the host stores. Never change one.
-enum Section { kSecIn = 0, kSecOut, kSecOrder, kSecDetect, kSecSpacing, kSecRender, kSecPresets,
-               kSecCount, kSecFirstMore = kSecRender };
+enum Section { kSecText = 0, kSecIn, kSecOut, kSecOrder, kSecDetect, kSecSpacing, kSecRender,
+               kSecPresets, kSecCount, kSecFirstMore = kSecSpacing };
 const char* const kParamTabsMain = "inspectorTabs";
 const char* const kParamTabsMore = "inspectorTabsMore";
 const char* const kTabsHint = "Which controls the Inspector shows. Changes nothing in the picture.";
 const std::vector<rta::TabSpec> kTabsMain = {
-    {"in", "In"}, {"out", "Out"}, {"order", "Order"}, {"detect", "Detect"}, {"spacing", "Spacing"}};
-const std::vector<rta::TabSpec> kTabsMore = {{"render", "Render"}, {"presets", "Presets"}};
+    {"text", "Text"}, {"in", "In"}, {"out", "Out"}, {"order", "Order"}, {"detect", "Detect"}};
+const std::vector<rta::TabSpec> kTabsMore = {
+    {"spacing", "Spacing"}, {"render", "Render"}, {"presets", "Presets"}};
 const std::vector<rta::TabSpec> kTabsAll = [] {
   std::vector<rta::TabSpec> v = kTabsMain;
   v.insert(v.end(), kTabsMore.begin(), kTabsMore.end());
@@ -217,6 +220,12 @@ struct ToggleGroup {
 };
 const ToggleGroup kToggleGroups[] = {
     {"presetFiles", "Preset Files"},
+    {"textMain", "Text"},
+    {"textLayout", "Layout"},
+    {"textOutlineGroup", "Outline"},
+    {"textShadowGroup", "Shadow"},
+    {"textBackgroundGroup", "Background"},
+    {"textStyling", "Character Styling"},
     {"inSetup", "Setup"},
     {"inTiming", "Timing"},
     {"inMotion", "Motion"},
@@ -268,6 +277,57 @@ const LayoutEntry kLayout[] = {
     {"presetFiles", kSecPresets, nullptr},
     {"savePreset", kSecPresets, "presetFiles"},
     {"loadPreset", kSecPresets, "presetFiles"},
+    {"macroLayout", kSecPresets, "presetFiles"},
+    // Text
+    {"textMain", kSecText, nullptr},
+    {"textEnable", kSecText, "textMain"},
+    {"textBlend", kSecText, "textMain"},
+    {"textString", kSecText, "textMain"},
+    {"textFont", kSecText, "textMain"},
+    {"textStyle", kSecText, "textMain"},
+    {"textFontName", kSecText, "textMain"},
+    {"textStyleName", kSecText, "textMain"},
+    {"textSize", kSecText, "textMain"},
+    {"textColor", kSecText, "textMain"},
+    {"textTracking", kSecText, "textMain"},
+    {"textLineSpacing", kSecText, "textMain"},
+    {"textLayout", kSecText, nullptr},
+    {"textCenter", kSecText, "textLayout"},
+    {"textAnchorH", kSecText, "textLayout"},
+    {"textAnchorV", kSecText, "textLayout"},
+    {"textJustify", kSecText, "textLayout"},
+    {"textWrap", kSecText, "textLayout"},
+    {"textOutlineGroup", kSecText, nullptr},
+    {"textOutline", kSecText, "textOutlineGroup"},
+    {"textOutlineColor", kSecText, "textOutlineGroup"},
+    {"textOutlineWidth", kSecText, "textOutlineGroup"},
+    {"textShadowGroup", kSecText, nullptr},
+    {"textShadow", kSecText, "textShadowGroup"},
+    {"textShadowColor", kSecText, "textShadowGroup"},
+    {"textShadowOffset", kSecText, "textShadowGroup"},
+    {"textShadowSoftness", kSecText, "textShadowGroup"},
+    {"textBackgroundGroup", kSecText, nullptr},
+    {"textBackground", kSecText, "textBackgroundGroup"},
+    {"textBackgroundColor", kSecText, "textBackgroundGroup"},
+    {"textBackgroundPadding", kSecText, "textBackgroundGroup"},
+    {"textBackgroundRadius", kSecText, "textBackgroundGroup"},
+    {"textBackgroundShape", kSecText, "textBackgroundGroup"},
+    {"textStyling", kSecText, nullptr},
+    {"charPick", kSecText, "textStyling"},
+    {"charFirst", kSecText, "textStyling"},
+    {"charLast", kSecText, "textStyling"},
+    {"charSelection", kSecText, "textStyling"},
+    {"charSelectAll", kSecText, "textStyling"},
+    {"charSelectNone", kSecText, "textStyling"},
+    {"charFont", kSecText, "textStyling"},
+    {"charStyle", kSecText, "textStyling"},
+    {"charSize", kSecText, "textStyling"},
+    {"charColor", kSecText, "textStyling"},
+    {"charTracking", kSecText, "textStyling"},
+    {"charBaseline", kSecText, "textStyling"},
+    {"charClear", kSecText, "textStyling"},
+    {"charClearAll", kSecText, "textStyling"},
+    {"textStyles", kSecText, "textStyling"},
     // In
     {"inSetup", kSecIn, nullptr},
     {"enableIn", kSecIn, "inSetup"},
@@ -440,11 +500,21 @@ struct AnalysisCache {
   // group differently -- words in, characters out. At most two are ever filled.
   std::shared_ptr<const rta::Segmentation> byMode[4];
 
+  // The Text tab's drawn text. Kept across a change of detection settings --
+  // it does not depend on them -- but dropped with everything else when the
+  // budget evicts this instance (evict).
+  std::shared_ptr<const rta::TextRaster> textRaster;
+
   // The device copy and the blur tiles are not held here any more: they live in
   // the shared per-device store (cuda_compositor.h), which bounds them by what
   // renders at once instead of by how many instances the host keeps.
   void invalidate() {
     for (auto& s : byMode) s.reset();
+  }
+
+  void evict() {
+    invalidate();
+    textRaster.reset();
   }
 
   size_t bytes() const {
@@ -454,6 +524,9 @@ struct AnalysisCache {
       b += s->labelImage.size() * sizeof(int32_t) + s->labelToGroup.size() * sizeof(int) +
            (s->groups.size() + s->linkMembers.size()) * sizeof(rta::Group);
     }
+    if (textRaster)
+      b += (textRaster->glyphs.size() + textRaster->under.size()) * sizeof(float) +
+           textRaster->labels.size() * sizeof(int32_t);
     return b;
   }
 };
@@ -503,7 +576,7 @@ void retainAnalysis(AnalysisCache* mine, size_t bytes) {
     if (it == r.caches.end()) continue;
     std::unique_lock<std::mutex> other(it->second->mutex, std::try_to_lock);
     if (!other.owns_lock()) continue;
-    it->second->invalidate();
+    it->second->evict();
     r.budget.remove(v);
   }
   gAnalysisBytes.store(r.budget.total());
@@ -623,6 +696,60 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     _showDiagnostics = fetchBooleanParam("showDiagnostics");
     _hostWarning = fetchStringParam("hostWarning");
     updateHostWarning();
+
+    // Text tab.
+    _textEnable = fetchBooleanParam("textEnable");
+    _textBlend = fetchChoiceParam("textBlend");
+    _textString = fetchStringParam("textString");
+    _textFont = fetchChoiceParam("textFont");
+    _textStyle = fetchChoiceParam("textStyle");
+    _textFontName = fetchStringParam("textFontName");
+    _textStyleName = fetchStringParam("textStyleName");
+    _textSize = fetchDoubleParam("textSize");
+    _textColor = fetchRGBAParam("textColor");
+    _textTracking = fetchDoubleParam("textTracking");
+    _textLineSpacing = fetchDoubleParam("textLineSpacing");
+    _textCenter = fetchDouble2DParam("textCenter");
+    _textAnchorH = fetchChoiceParam("textAnchorH");
+    _textAnchorV = fetchChoiceParam("textAnchorV");
+    _textJustify = fetchChoiceParam("textJustify");
+    _textWrap = fetchDoubleParam("textWrap");
+    _textOutline = fetchBooleanParam("textOutline");
+    _textOutlineColor = fetchRGBAParam("textOutlineColor");
+    _textOutlineWidth = fetchDoubleParam("textOutlineWidth");
+    _textShadow = fetchBooleanParam("textShadow");
+    _textShadowColor = fetchRGBAParam("textShadowColor");
+    _textShadowOffset = fetchDouble2DParam("textShadowOffset");
+    _textShadowSoftness = fetchDoubleParam("textShadowSoftness");
+    _textBackground = fetchBooleanParam("textBackground");
+    _textBackgroundColor = fetchRGBAParam("textBackgroundColor");
+    _textBackgroundPadding = fetchDoubleParam("textBackgroundPadding");
+    _textBackgroundRadius = fetchDoubleParam("textBackgroundRadius");
+    _textBackgroundShape = fetchChoiceParam("textBackgroundShape");
+    _textStyles = fetchStringParam("textStyles");
+    _charPick = fetchBooleanParam("charPick");
+    _charFirst = fetchIntParam("charFirst");
+    _charLast = fetchIntParam("charLast");
+    _charSelection = fetchStringParam("charSelection");
+    _charFont = fetchChoiceParam("charFont");
+    _charStyle = fetchStringParam("charStyle");
+    _charSize = fetchDoubleParam("charSize");
+    _charColor = fetchRGBAParam("charColor");
+    _charTracking = fetchDoubleParam("charTracking");
+    _charBaseline = fetchDoubleParam("charBaseline");
+    _macroLayout = paramExists("macroLayout") ? fetchBooleanParam("macroLayout") : nullptr;
+    // The same lists the descriptor was given: both come from one scan.
+    _families = rta::fontFamilies();
+    if (_families.empty()) _families.push_back("(no fonts found)");  // as described
+    _styleOptions = rta::fontStyles(rta::defaultFontFamily());
+    try {
+      _textString->getValue(_lastText);
+      // The Style list was described for the default font; this project's may
+      // be another. The saved choice was made against ITS list, so point the
+      // list there and the saved position means what it meant.
+      setStyleOptions(textFamily());
+    } catch (...) {
+    }
 
     // Inspector tabs. Every lookup by name happens here: the support library
     // caches parameter handles in an unlocked map, and a first fetch during a
@@ -805,26 +932,43 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     // still costs a row of the panel. End At only means something when the clip
     // introduces a run of elements; with one per clip it IS Start At, so showing
     // it invites the two to disagree.
-    bool noOverrides = false, oneElement = false;
+    bool noOverrides = false, oneElement = false, textOn = false, macro = false;
     try {
       std::string m, sp;
       _mergeAt->getValue(m);
       _splitBefore->getValue(sp);
       noOverrides = parseIndexList(m).empty() && parseIndexList(sp).empty();
       oneElement = _singleElement->getValue();
+      textOn = _textEnable->getValue();
+      macro = _macroLayout && _macroLayout->getValue();
     } catch (...) {
     }
     for (int i = 0; i < kLayoutCount; ++i) {
       OFX::Param* p = _layoutParams[i];
       if (!p) continue;
       const char* name = kLayout[i].name;
-      bool hidden = kLayout[i].section != _section;
+      // In a macro every tab is shown at once: the macro's pages sort them.
+      bool hidden = !macro && kLayout[i].section != _section;
       if (!hidden) {
         if (std::strcmp(name, "clearOverrides") == 0) hidden = noOverrides;
         else if (std::strcmp(name, "revealEnd") == 0) hidden = oneElement;
         else if (std::strcmp(name, "bridgeRadius") == 0) hidden = !_showLegacyPad;
         // Retired: defined so old projects load, never shown.
         else if (std::strcmp(name, "startBlurSamples") == 0 || std::strcmp(name, "minBlobArea") == 0)
+          hidden = true;
+        // Retired for Viewer Clicks and Selected Characters: the per-mode
+        // switches, and the selection as a single run.
+        else if (std::strcmp(name, "charPick") == 0 || std::strcmp(name, "charFirst") == 0 ||
+                 std::strcmp(name, "charLast") == 0 || std::strcmp(name, "orderPick") == 0 ||
+                 std::strcmp(name, "linkMode") == 0 || std::strcmp(name, "sequencePick") == 0)
+          hidden = true;
+        // Storage, never shown: names behind the font lists, and the styling.
+        else if (std::strcmp(name, "textFontName") == 0 || std::strcmp(name, "textStyleName") == 0 ||
+                 std::strcmp(name, "textStyles") == 0 || std::strcmp(name, "macroLayout") == 0)
+          hidden = true;
+        // With the Text tab off, its switch is all there is to see on it.
+        else if (!macro && kLayout[i].section == kSecText && !textOn &&
+                 std::strcmp(name, "textEnable") != 0 && std::strcmp(name, "textMain") != 0)
           hidden = true;
       }
       // Each setIsSecret is a round trip to the host, so only what changed.
@@ -836,6 +980,306 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
         }
       }
     }
+  }
+
+  // --- Text tab ------------------------------------------------------------
+
+  // The family the text uses. The stored name wins: it is what the project
+  // means, whatever this machine's list of fonts happens to be. Only a project
+  // that never picked a font falls back to the list's position.
+  std::string textFamily() const {
+    std::string name;
+    try {
+      _textFontName->getValue(name);
+    } catch (...) {
+    }
+    if (!name.empty()) return name;
+    int idx = 0;
+    try {
+      _textFont->getValue(idx);
+    } catch (...) {
+    }
+    return idx >= 0 && size_t(idx) < _families.size() ? _families[size_t(idx)]
+                                                       : rta::defaultFontFamily();
+  }
+
+  std::string textStyle() const {
+    std::string name;
+    try {
+      _textStyleName->getValue(name);
+    } catch (...) {
+    }
+    if (!name.empty()) return name;
+    int idx = 0;
+    try {
+      _textStyle->getValue(idx);
+    } catch (...) {
+    }
+    return idx >= 0 && size_t(idx) < _styleOptions.size() ? _styleOptions[size_t(idx)]
+                                                          : std::string();
+  }
+
+  // Points the Style list at a family's own styles, as Text+ does when the
+  // font changes.
+  void setStyleOptions(const std::string& family) {
+    std::vector<std::string> styles = rta::fontStyles(family);
+    if (styles.empty()) styles.push_back("Regular");
+    if (styles == _styleOptions) return;
+    try {
+      _textStyle->resetOptions();
+      for (const std::string& st : styles) _textStyle->appendOption(st);
+      _styleOptions = styles;
+    } catch (...) {
+    }
+  }
+
+  // A font picked from the list: store its name, and keep the style if the new
+  // font has one of that name, or take its regular one.
+  void fontPicked() {
+    int idx = 0;
+    _textFont->getValue(idx);
+    if (idx < 0 || size_t(idx) >= _families.size()) return;
+    const std::string family = _families[size_t(idx)];
+    const std::string before = textStyle();
+    setStyleOptions(family);
+    int pick = 0;
+    for (size_t i = 0; i < _styleOptions.size(); ++i)
+      if (lowerAscii(_styleOptions[i]) == lowerAscii(before)) pick = int(i);
+    _internalEdit = true;
+    rta::beginEdit(this, "Choose font");
+    _textFontName->setValue(family);
+    _textStyle->setValue(pick);
+    _textStyleName->setValue(_styleOptions.empty() ? std::string() : _styleOptions[size_t(pick)]);
+    rta::endEdit(this);
+    _internalEdit = false;
+  }
+
+  void stylePicked() {
+    int idx = 0;
+    _textStyle->getValue(idx);
+    if (idx < 0 || size_t(idx) >= _styleOptions.size()) return;
+    rta::beginEdit(this, "Choose style");
+    _textStyleName->setValue(_styleOptions[size_t(idx)]);
+    rta::endEdit(this);
+  }
+
+  static std::string lowerAscii(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+  }
+
+  rta::TextSettings readTextSettings(double t) const {
+    rta::TextSettings s;
+    _textString->getValueAtTime(t, s.text);
+    s.family = textFamily();
+    s.style = textStyle();
+    s.size = float(_textSize->getValueAtTime(t));
+    double r = 0, g = 0, b = 0, a = 0;
+    _textColor->getValueAtTime(t, r, g, b, a);
+    s.color = rta::TextColor{float(r), float(g), float(b), float(a)};
+    s.tracking = float(_textTracking->getValueAtTime(t));
+    s.lineSpacing = float(_textLineSpacing->getValueAtTime(t));
+    double cx = 0.5, cy = 0.5;
+    _textCenter->getValueAtTime(t, cx, cy);
+    s.centerX = float(cx);
+    s.centerY = float(cy);
+    s.anchorH = rta::HAlign(choiceAt(_textAnchorH, t, 0, 2));
+    s.anchorV = rta::VAnchor(choiceAt(_textAnchorV, t, 0, 2));
+    s.justify = rta::HAlign(choiceAt(_textJustify, t, 0, 2));
+    s.wrapWidth = float(_textWrap->getValueAtTime(t));
+    s.outline = _textOutline->getValueAtTime(t);
+    _textOutlineColor->getValueAtTime(t, r, g, b, a);
+    s.outlineColor = rta::TextColor{float(r), float(g), float(b), float(a)};
+    s.outlineWidth = float(_textOutlineWidth->getValueAtTime(t));
+    s.shadow = _textShadow->getValueAtTime(t);
+    _textShadowColor->getValueAtTime(t, r, g, b, a);
+    s.shadowColor = rta::TextColor{float(r), float(g), float(b), float(a)};
+    double sx = 0, sy = 0;
+    _textShadowOffset->getValueAtTime(t, sx, sy);
+    s.shadowX = float(sx);
+    s.shadowY = float(sy);
+    s.shadowSoftness = float(_textShadowSoftness->getValueAtTime(t));
+    s.background = _textBackground->getValueAtTime(t);
+    _textBackgroundColor->getValueAtTime(t, r, g, b, a);
+    s.backgroundColor = rta::TextColor{float(r), float(g), float(b), float(a)};
+    s.backgroundPadding = float(_textBackgroundPadding->getValueAtTime(t));
+    s.backgroundRadius = float(_textBackgroundRadius->getValueAtTime(t));
+    s.backgroundPerLine = choiceAt(_textBackgroundShape, t, 0, 1) == 0;
+    std::string enc;
+    _textStyles->getValueAtTime(t, enc);
+    s.styles = rta::decodeStyles(enc, rta::decodeUtf8(s.text).size());
+    return s;
+  }
+
+  // ---- character styling
+  //
+  // Text+'s model: the selection is a run of characters, the controls show its
+  // styling, and changing a control changes it for the selection only. What is
+  // stored is per character, against positions in the text, so it follows the
+  // text through edits (textEdited) and does not depend on the layout.
+
+  // The selected characters' positions in the text, with the spaces inside a
+  // run of consecutive ones (selectionTextPositions). Empty if nothing is
+  // selected.
+  std::vector<int> selectionPositions(std::string* text) const {
+    std::string t, sel;
+    _textString->getValue(t);
+    _charSelection->getValue(sel);
+    if (text) *text = t;
+    return rta::selectionTextPositions(t, rta::parseCharSelection(sel));
+  }
+
+  std::vector<rta::CharStyle> currentStyles(const std::string& text) const {
+    std::string enc;
+    _textStyles->getValue(enc);
+    return rta::decodeStyles(enc, rta::decodeUtf8(text).size());
+  }
+
+  void writeStyles(const std::vector<rta::CharStyle>& st, const char* what) {
+    const std::string enc = rta::encodeStyles(st);
+    std::string before;
+    _textStyles->getValue(before);
+    if (enc == before) return;
+    rta::beginEdit(this, what);
+    _textStyles->setValue(enc);
+    rta::endEdit(this);
+  }
+
+  // One styling control changed with characters selected: that attribute, and
+  // only that one, for those characters.
+  void applyCharControl(const std::string& name) {
+    std::string text;
+    const std::vector<int> pos = selectionPositions(&text);
+    if (pos.empty()) return;
+    std::vector<rta::CharStyle> st = currentStyles(text);
+    using CS = rta::CharStyle;
+    for (int i : pos) {
+      if (i < 0 || size_t(i) >= st.size()) continue;
+      CS& c = st[size_t(i)];
+      if (name == "charFont") {
+        int idx = 0;
+        _charFont->getValue(idx);
+        if (idx <= 0 || size_t(idx - 1) >= _families.size()) {
+          c.set &= ~uint32_t(CS::kFamily);
+        } else {
+          c.set |= CS::kFamily;
+          c.family = _families[size_t(idx - 1)];
+        }
+      } else if (name == "charStyle") {
+        std::string v;
+        _charStyle->getValue(v);
+        if (v.empty()) {
+          c.set &= ~uint32_t(CS::kStyle);
+        } else {
+          c.set |= CS::kStyle;
+          c.style = v;
+        }
+      } else if (name == "charSize") {
+        c.set |= CS::kSize;
+        c.size = float(_charSize->getValue());
+      } else if (name == "charColor") {
+        double r = 1, g = 1, b = 1, a = 1;
+        _charColor->getValue(r, g, b, a);
+        c.set |= CS::kColor;
+        c.color = rta::TextColor{float(r), float(g), float(b), float(a)};
+      } else if (name == "charTracking") {
+        c.set |= CS::kTracking;
+        c.tracking = float(_charTracking->getValue());
+      } else if (name == "charBaseline") {
+        c.set |= CS::kBaseline;
+        c.baseline = float(_charBaseline->getValue());
+      }
+    }
+    writeStyles(st, "Style characters");
+  }
+
+  void clearSelectedStyling() {
+    std::string text;
+    const std::vector<int> pos = selectionPositions(&text);
+    if (pos.empty()) return;
+    std::vector<rta::CharStyle> st = currentStyles(text);
+    for (int i : pos)
+      if (i >= 0 && size_t(i) < st.size()) st[size_t(i)] = rta::CharStyle();
+    writeStyles(st, "Clear character styling");
+    syncCharUI();
+  }
+
+  // Shows the selection's styling in the controls -- its first character's,
+  // and the text's own wherever that character changes nothing. These writes
+  // must not be taken for edits to apply, which _syncingCharUI (and the change
+  // reason) make sure of.
+  void syncCharUI() {
+    rta::CharStyle c;
+    std::string text;
+    const std::vector<int> pos = selectionPositions(&text);
+    if (!pos.empty()) {
+      const std::vector<rta::CharStyle> st = currentStyles(text);
+      if (pos[0] >= 0 && size_t(pos[0]) < st.size()) c = st[size_t(pos[0])];
+    }
+    using CS = rta::CharStyle;
+    int fontIdx = 0;
+    if (c.set & CS::kFamily)
+      for (size_t i = 0; i < _families.size(); ++i)
+        if (_families[i] == c.family) fontIdx = int(i) + 1;
+    double r = 1, g = 1, b = 1, a = 1;
+    if (c.set & CS::kColor) {
+      r = c.color.r;
+      g = c.color.g;
+      b = c.color.b;
+      a = c.color.a;
+    } else {
+      _textColor->getValue(r, g, b, a);
+    }
+    _syncingCharUI = true;
+    rta::beginEdit(this, "Show selection styling");
+    try {
+      int curFont = 0;
+      _charFont->getValue(curFont);
+      if (curFont != fontIdx) _charFont->setValue(fontIdx);
+      std::string curStyle;
+      _charStyle->getValue(curStyle);
+      const std::string style = (c.set & CS::kStyle) ? c.style : std::string();
+      if (curStyle != style) _charStyle->setValue(style);
+      const double size = (c.set & CS::kSize) ? c.size : 1.0;
+      if (_charSize->getValue() != size) _charSize->setValue(size);
+      double cr = 0, cg = 0, cb = 0, ca = 0;
+      _charColor->getValue(cr, cg, cb, ca);
+      if (cr != r || cg != g || cb != b || ca != a) _charColor->setValue(r, g, b, a);
+      const double tr = (c.set & CS::kTracking) ? c.tracking : 0.0;
+      if (_charTracking->getValue() != tr) _charTracking->setValue(tr);
+      const double bl = (c.set & CS::kBaseline) ? c.baseline : 0.0;
+      if (_charBaseline->getValue() != bl) _charBaseline->setValue(bl);
+    } catch (...) {
+    }
+    rta::endEdit(this);
+    _syncingCharUI = false;
+  }
+
+  void setSelection(const std::vector<int>& chars, const char* what) {
+    const std::string v = rta::formatCharSelection(chars);
+    std::string cur;
+    _charSelection->getValue(cur);
+    if (cur != v) {
+      rta::beginEdit(this, what);
+      _charSelection->setValue(v);
+      rta::endEdit(this);
+    }
+    syncCharUI();
+  }
+
+  // The text was edited: move the styling with the characters it belongs to.
+  void textEdited() {
+    std::string now;
+    _textString->getValue(now);
+    if (now == _lastText) return;
+    std::string enc;
+    _textStyles->getValue(enc);
+    if (!enc.empty()) {
+      const std::vector<rta::CharStyle> st =
+          rta::decodeStyles(enc, rta::decodeUtf8(_lastText).size());
+      writeStyles(rta::remapStyles(_lastText, now, st), "Keep styling with the text");
+    }
+    _lastText = now;
   }
 
   // --- presets -------------------------------------------------------------
@@ -939,6 +1383,12 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     }
     rta::endEdit(this);
     _applyingPreset = false;
+    // The preset brought its own text and styling together; nothing to move.
+    try {
+      _textString->getValue(_lastText);
+      setStyleOptions(textFamily());
+    } catch (...) {
+    }
     syncVisibility();
   }
 
@@ -970,6 +1420,58 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     // While a preset is landing, the per-parameter reactions would fire once per
     // value and fight the values still being written.
     if (_applyingPreset) return;
+
+    // ---- Text tab
+    if (name == "textEnable" || name == "macroLayout") {
+      syncVisibility();
+      return;
+    }
+    if (name == "textFont") {
+      if (!_internalEdit) fontPicked();
+      return;
+    }
+    if (name == "textStyle") {
+      if (!_internalEdit) stylePicked();
+      return;
+    }
+    if (name == "textString") {
+      textEdited();
+      return;
+    }
+    if (name == "charSelection") {
+      if (!_syncingCharUI) syncCharUI();
+      return;
+    }
+    if (name == "charSelectAll") {
+      std::string t;
+      _textString->getValue(t);
+      std::vector<int> all(rta::visibleToTextIndex(t).size());
+      for (size_t i = 0; i < all.size(); ++i) all[i] = int(i);
+      setSelection(all, "Select all characters");
+      return;
+    }
+    if (name == "charSelectNone") {
+      setSelection({}, "Select no characters");
+      return;
+    }
+    if (name == "charClear") {
+      clearSelectedStyling();
+      return;
+    }
+    if (name == "charClearAll") {
+      rta::beginEdit(this, "Clear all character styling");
+      _textStyles->setValue("");
+      rta::endEdit(this);
+      syncCharUI();
+      return;
+    }
+    if (name == "charFont" || name == "charStyle" || name == "charSize" || name == "charColor" ||
+        name == "charTracking" || name == "charBaseline") {
+      // Only the user's own change applies: the selection's values being shown
+      // in these controls (syncCharUI) arrives here too.
+      if (!_syncingCharUI && args.reason != OFX::eChangePluginEdit) applyCharControl(name);
+      return;
+    }
 
     if (name == "savePreset") {
       savePreset();
@@ -1014,14 +1516,22 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
       syncVisibility();
       return;
     }
-    if (name == "orderPick") {
-      // Picking an order that nothing reads would look broken, so switching the
-      // mode on switches Order to Manual with it.
-      if (_orderPick->getValue()) {
-        rta::beginEdit(this, "Set order by clicking");
-        _order->setValue(int(rta::Order::Manual));
+    if (name == rta::kParamClickMode) {
+      // Picking an order that nothing reads would look broken, so the Order
+      // mode switches Order to Manual with it; Order and Link work on the
+      // units Show Detection draws, so they switch that on.
+      const rta::ClickMode m = rta::readClickMode(this);
+      if (m == rta::kClickOrder || m == rta::kClickLink) {
+        rta::beginEdit(this, m == rta::kClickOrder ? "Set order by clicking" : "Link by clicking");
+        if (m == rta::kClickOrder) {
+          int o = 0;
+          _order->getValue(o);
+          if (o != int(rta::Order::Manual)) _order->setValue(int(rta::Order::Manual));
+        }
+        if (!_showDiagnostics->getValue()) _showDiagnostics->setValue(true);
         rta::endEdit(this);
       }
+      redrawOverlays();
       return;
     }
 
@@ -1181,6 +1691,32 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
   signed char _layoutSecret[kLayoutCount] = {};
   bool _showLegacyPad = false;  // Character Padding (px): only in a project that set it
 
+  // Text tab.
+  OFX::BooleanParam *_textEnable = nullptr, *_textOutline = nullptr, *_textShadow = nullptr,
+                    *_textBackground = nullptr, *_charPick = nullptr;
+  OFX::ChoiceParam *_textBlend = nullptr, *_textFont = nullptr, *_textStyle = nullptr,
+                   *_textAnchorH = nullptr, *_textAnchorV = nullptr, *_textJustify = nullptr,
+                   *_textBackgroundShape = nullptr, *_charFont = nullptr;
+  OFX::StringParam *_textString = nullptr, *_textFontName = nullptr, *_textStyleName = nullptr,
+                   *_textStyles = nullptr, *_charStyle = nullptr;
+  OFX::DoubleParam *_textSize = nullptr, *_textTracking = nullptr, *_textLineSpacing = nullptr,
+                   *_textWrap = nullptr, *_textOutlineWidth = nullptr,
+                   *_textShadowSoftness = nullptr, *_textBackgroundPadding = nullptr,
+                   *_textBackgroundRadius = nullptr, *_charSize = nullptr,
+                   *_charTracking = nullptr, *_charBaseline = nullptr;
+  OFX::RGBAParam *_textColor = nullptr, *_textOutlineColor = nullptr,
+                 *_textShadowColor = nullptr, *_textBackgroundColor = nullptr,
+                 *_charColor = nullptr;
+  OFX::Double2DParam *_textCenter = nullptr, *_textShadowOffset = nullptr;
+  OFX::IntParam *_charFirst = nullptr, *_charLast = nullptr;
+  OFX::StringParam* _charSelection = nullptr;
+  std::vector<std::string> _families;      // the Font list, as described
+  std::vector<std::string> _styleOptions;  // what the Style list holds right now
+  std::string _lastText;                   // the text before an edit, to move styling with it
+  bool _syncingCharUI = false;
+  bool _internalEdit = false;
+  OFX::BooleanParam* _macroLayout = nullptr;  // inside a Fusion macro: show every tab
+
   // Exit stage.
   OFX::BooleanParam *_enableIn, *_enableOut, *_linkOut, *_mirrorOut;
   OFX::DoubleParam *_outOffset, *_clipLengthOverride;
@@ -1269,20 +1805,44 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     }
   }
 
-  if (!src.get() || src->getPixelDepth() != OFX::eBitDepthFloat ||
-      src->getPixelComponents() != OFX::ePixelComponentRGBA) {
+  // ---------------------------------------------------------------- Text tab
+  // On, the plugin draws its own text, and that -- not the input -- is the
+  // picture every later step measures and moves. The input is then only needed
+  // in Text Over Input, underneath.
+  const bool textOn = _textEnable->getValueAtTime(args.time);
+  const bool textOver = textOn && choiceAt(_textBlend, args.time, 0, 1) == 1;
+  const bool srcUsable = src.get() && src->getPixelDepth() == OFX::eBitDepthFloat &&
+                         src->getPixelComponents() == OFX::ePixelComponentRGBA;
+  if (!textOn && !srcUsable) {
     return;
   }
 
-  // Work in the region both images actually cover.
-  const OfxRectI srcBounds = src->getBounds();
-  OfxRectI common{std::max(srcBounds.x1, dstBounds.x1), std::max(srcBounds.y1, dstBounds.y1),
-                  std::min(srcBounds.x2, dstBounds.x2), std::min(srcBounds.y2, dstBounds.y2)};
+  // Work in the region both images actually cover -- or with the Text tab, the
+  // whole output, which the text is laid out to fit.
+  OfxRectI common = dstBounds;
+  if (!textOn) {
+    const OfxRectI srcBounds = src->getBounds();
+    common = OfxRectI{std::max(srcBounds.x1, dstBounds.x1), std::max(srcBounds.y1, dstBounds.y1),
+                      std::min(srcBounds.x2, dstBounds.x2), std::min(srcBounds.y2, dstBounds.y2)};
+  }
   if (common.x2 <= common.x1 || common.y2 <= common.y1) {
     return;
   }
 
-  const rta::ImageView srcView = makeView(src.get(), common);
+  // The drawn text, kept with this instance's analyses and under the same
+  // budget (retainAnalysis), and drawn again only when a setting changes.
+  std::shared_ptr<const rta::TextRaster> textRaster;
+  if (textOn) {
+    const int tw = common.x2 - common.x1, th = common.y2 - common.y1;
+    const rta::TextSettings ts = readTextSettings(args.time);
+    std::lock_guard<std::mutex> lock(_cache.mutex);
+    const uint64_t want = rta::textRasterKey(ts, tw, th);
+    if (!_cache.textRaster || _cache.textRaster->key != want)
+      _cache.textRaster = rta::renderText(ts, tw, th);
+    textRaster = _cache.textRaster;
+  }
+
+  const rta::ImageView srcView = textOn ? textRaster->glyphView() : makeView(src.get(), common);
   const rta::ImageView dstView = makeView(dst.get(), common);
   if (!srcView.valid() || !dstView.valid()) {
     return;
@@ -1405,7 +1965,8 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
   // The rest of the mask has no source pixels under it to move.
   std::unique_ptr<OFX::Image> mask(
       (_maskClip && _maskClip->isConnected()) ? _maskClip->fetchImage(args.time) : nullptr);
-  const bool useMask = mask.get() && mask->getPixelDepth() == OFX::eBitDepthFloat &&
+  // The Text tab knows its characters; a mask has nothing to add there.
+  const bool useMask = !textOn && mask.get() && mask->getPixelDepth() == OFX::eBitDepthFloat &&
                        mask->getPixelComponents() == OFX::ePixelComponentRGBA;
   rta::ImageView maskView;
   int maskX = 0, maskY = 0;  // its top-left within srcView, top-down
@@ -1425,11 +1986,20 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
 #if RTA_WITH_METAL
   // The same three regions as Metal buffers. Only read when useMetal.
   rta::MetalImage srcMetal, dstMetal, measuredMetal;
+  std::shared_ptr<void> textUpload;  // this frame's copy of the drawn text
   if (useMetal) {
-    srcMetal = makeMetalImage(src.get(), common);
+    if (textOn) {
+      if (!rta::metalUploadImage(args.pMetalCmdQ, textRaster->glyphs.data(), textRaster->width,
+                                 textRaster->height, &srcMetal, &textUpload))
+        return;
+    } else {
+      srcMetal = makeMetalImage(src.get(), common);
+    }
     dstMetal = makeMetalImage(dst.get(), common);
     if (!srcMetal.valid() || !dstMetal.valid()) return;
-    if (!useMask) {
+    if (textOn) {
+      // Nothing to measure: the text says what it is.
+    } else if (!useMask) {
       measuredMetal = srcMetal;
     } else if (maskView.valid()) {
       const OfxRectI mb = mask->getBounds();
@@ -1455,8 +2025,59 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
   }
 #endif
 
+  // Text tab: what goes UNDER the animated text -- its background, which never
+  // moves, and in Text Over Input the clip itself. Run after the composite, or
+  // on its own when there is no text to animate.
+  auto textUnderlay = [&]() {
+    if (!textOn) return;
+    const bool haveUnder = !textRaster->under.empty();
+    OfxRectI inB{0, 0, 0, 0};
+    if (textOver && srcUsable) {
+      const OfxRectI sb = src->getBounds();
+      inB = OfxRectI{std::max(sb.x1, common.x1), std::max(sb.y1, common.y1),
+                     std::min(sb.x2, common.x2), std::min(sb.y2, common.y2)};
+    }
+    const bool haveInput = inB.x2 > inB.x1 && inB.y2 > inB.y1;
+    if (!haveUnder && !haveInput) return;
+    const int inX = inB.x1 - common.x1, inY = common.y2 - inB.y2;  // top-down
+    const rta::RectI win = toLocal(args.renderWindow, common);
+    const int w = textRaster->width, h = textRaster->height;
+#if RTA_WITH_METAL
+    if (useMetal) {
+      rta::MetalImage under, input;
+      std::shared_ptr<void> hold;
+      if (haveUnder &&
+          !rta::metalUploadImage(args.pMetalCmdQ, textRaster->under.data(), w, h, &under, &hold))
+        return;
+      if (haveInput) input = makeMetalImage(src.get(), inB);
+      rta::metalUnderlay(dstMetal, haveUnder ? &under : nullptr,
+                         input.valid() ? &input : nullptr, inX, inY, win, args.pMetalCmdQ);
+      return;
+    }
+#endif
+#if RTA_WITH_CUDA
+    if (useCuda) {
+      const float* under =
+          haveUnder ? rta::cudaUploadImage(textRaster->under.data(), w, h, 1, *lease->get(),
+                                           args.pCudaStream)
+                    : nullptr;
+      const rta::ImageView in = haveInput ? makeView(src.get(), inB) : rta::ImageView{};
+      rta::cudaUnderlay(dstView.data, dstView.rowStride, dstView.width, dstView.height, under,
+                        std::ptrdiff_t(w) * 4, in.data, in.rowStride, inX, inY, in.width,
+                        in.height, win, args.pCudaStream);
+      return;
+    }
+#endif
+    const rta::ImageView under{const_cast<float*>(textRaster->under.data()), w, h,
+                               std::ptrdiff_t(w) * 4};
+    const rta::ImageView in = haveInput ? makeView(src.get(), inB) : rta::ImageView{};
+    rta::underlay(dstView, haveUnder ? &under : nullptr, in.valid() ? &in : nullptr, inX, inY, win);
+  };
+
   uint64_t hash = 0;
-  if (!measured.valid()) {
+  if (textOn) {
+    hash = textRaster->key;  // the settings it was drawn from
+  } else if (!measured.valid()) {
     hash = 0;  // a mask that misses the text entirely: nothing to fingerprint
   } else
 #if RTA_WITH_CUDA
@@ -1514,7 +2135,18 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     const bool needChar = spacing.needsPerCharacter() && det.mode != rta::GroupMode::Object &&
                           !_cache.byMode[int(rta::GroupMode::Character)];
 
-    if (needIn || needOut || needChar) {
+    if ((needIn || needOut || needChar) && textOn) {
+      // Exact: every pixel's character is known, so there is nothing to detect.
+      auto build = [&](rta::GroupMode m) {
+        rta::DetectParams d = det;
+        d.mode = m;
+        _cache.byMode[int(m)] =
+            std::make_shared<const rta::Segmentation>(rta::segmentText(*textRaster, d));
+      };
+      if (needIn) build(det.mode);
+      if (needOut) build(outMode);
+      if (needChar) build(rta::GroupMode::Character);
+    } else if (needIn || needOut || needChar) {
       // One readback serves both modes. This is the only full-frame transfer in
       // the plugin, and it happens per title change rather than per frame.
       // With a mask that is the mask's overlap instead -- usually far smaller --
@@ -1581,6 +2213,8 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
       rta::setWarningState(this, w);
       rta::clearAnalysisState(this);
     }
+    // Text with nothing visible in it still has its background, and its clip.
+    textUnderlay();
     return;
   }
 
@@ -1882,6 +2516,28 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     a.sequenced = !seqCues.empty();
     a.inStartFrame = inStartFrame;
     a.inEndFrame = inEndFrame;
+    // The Text tab's characters, for selecting them by clicking in the viewer.
+    a.textOn = textOn;
+    if (textOn) {
+      a.textChars.reserve(textRaster->chars.size());
+      for (const rta::LaidChar& c : textRaster->chars) {
+        if (c.visibleIndex < 0) continue;
+        rta::TextCharBox b;
+        b.index = c.visibleIndex;
+        if (c.box.empty()) {  // drew nothing: its advance and its em, for a target
+          b.x1 = int(c.x);
+          b.x2 = int(c.x + std::max(1.0f, c.advance));
+          b.y1 = int(c.baseline - c.emPx * 0.7f);
+          b.y2 = int(c.baseline);
+        } else {
+          b.x1 = c.box.x1;
+          b.y1 = c.box.y1;
+          b.x2 = c.box.x2;
+          b.y2 = c.box.y2;
+        }
+        a.textChars.push_back(b);
+      }
+    }
     rta::setAnalysisState(this, a);
   }
 
@@ -1946,12 +2602,20 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     if (!devSeg) {
       return;
     }
-    if (!rta::cudaCompositeGroups(dstView.data, dstView.rowStride, srcView.data, srcView.rowStride,
+    // The Text tab's text is on the host; the kernels read it from the device.
+    const float* srcDev = srcView.data;
+    if (textOn) {
+      srcDev = rta::cudaUploadImage(textRaster->glyphs.data(), textRaster->width,
+                                    textRaster->height, 0, *lease->get(), args.pCudaStream);
+      if (!srcDev) return;
+    }
+    if (!rta::cudaCompositeGroups(dstView.data, dstView.rowStride, srcDev, srcView.rowStride,
                                   dstView.width, dstView.height, *devSeg, unitSeg->groups,
                                   compTaps, taps, window, *lease->get(), args.pCudaStream,
                                   pivotData)) {
       return;
     }
+    textUnderlay();
     return;
   }
 #endif
@@ -1968,11 +2632,13 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     }
     rta::metalCompositeGroups(dstMetal, srcMetal, *stencil, unitSeg->groups, compTaps, taps,
                               window, *metalLease, args.pMetalCmdQ, pivotData);
+    textUnderlay();
     return;
   }
 #endif
 
   rta::compositeGroups(dstView, srcView, *unitSeg, compTaps, taps, window, pivotData);
+  textUnderlay();
 
   // Show Detection deliberately draws NOTHING here. It is a viewer overlay
   // (interact/overlay.cpp), so it can be left on permanently without reaching
@@ -2093,6 +2759,38 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->setDefault(false);
     addParamUI(page, p);
   }
+  // What a click in the viewer does (click_mode.h). One choice rather than a
+  // switch per mode, so two modes never both want the same click; above the
+  // tabs, because the mode in force matters whichever tab is showing. In a
+  // group of its own: the Edit page draws a button row with no label, and
+  // bare, right over the tab bar, it read as a third row of tabs.
+  {
+    OFX::GroupParamDescriptor* g = desc.defineGroupParam("viewerClicks");
+    g->setLabels("Viewer Clicks", "Viewer Clicks", "Viewer Clicks");
+    g->setOpen(true);
+    page->addChild(*g);
+    const char* hint =
+        "What a click in the viewer does. Off: nothing, except that with Show Detection on a "
+        "drag across units merges them and Alt-click splits one. Select: pick characters to "
+        "style -- click one, drag a box around several, Shift to add or take away. Order: "
+        "click elements in the order they should reveal. Link: click elements, or drag a box, "
+        "to make them one. Sequence: cue the clicked element to start at the playhead. Set "
+        "the viewer's on-screen controls to \"Open FX Overlay\" to use them.";
+    if (!(rta::HostHasButtonRow() &&
+          rta::DefineButtonRow(desc, rta::kParamClickMode, hint, rta::clickModes(), 0,
+                               "Viewer Clicks", "viewerClicks"))) {
+      OFX::ChoiceParamDescriptor* c = desc.defineChoiceParam(rta::kParamClickMode);
+      c->setLabels("Viewer Clicks", "Clicks", "Viewer Clicks");
+      c->setHint(hint);
+      for (const rta::TabSpec& t : rta::clickModes()) c->appendOption(t.label);
+      c->setDefault(0);
+      c->setAnimates(false);
+      c->setEvaluateOnChange(false);
+      c->setIsPersistant(false);
+      c->setParent(*g);
+      page->addChild(*c);
+    }
+  }
   // The tab bar. Everything above it shows on every tab; everything below
   // belongs to one tab (kLayout) and is hidden on the others at runtime.
   // Resolve lays the Inspector out in definition order, so this order is the
@@ -2124,9 +2822,420 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
         "value, and a file that will not parse changes nothing at all.");
     addParamUI(page, p);
   }
+  {
+    // Set by a Fusion macro that wraps the effect (fusion/, made by
+    // tools/make_title_macro.py). A macro's published controls follow the
+    // inner node's hidden state, and the macro sorts them onto pages of its
+    // own -- so inside one, nothing may be hidden for being on another tab, or
+    // the macro's pages come up empty. Never shown; not in presets.
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("macroLayout");
+    p->setLabels("Macro Layout", "Macro Layout", "Macro Layout");
+    p->setDefault(false);
+    p->setAnimates(false);
+    if (const OFX::GroupParamDescriptor* g = groupFor("macroLayout")) p->setParent(*g);
+    page->addChild(*p);
+  }
 
-  defineToggleGroup(desc, page, "inSetup", "Setup");
+  // ------------------------------------------------------------------ Text tab
+  //
+  // Text the plugin sets itself. Off, the effect animates whatever its input
+  // shows, as it always has; on, it draws this text and animates that, and the
+  // input is replaced or sits underneath (Blend). Detection is not involved:
+  // the plugin knows which character every pixel belongs to.
+  std::vector<std::string> families = rta::fontFamilies();
+  // A list with nothing in it is not a list a host has to cope with.
+  if (families.empty()) families.push_back("(no fonts found)");
+  const std::string defaultFamily = rta::defaultFontFamily();
+  int defaultFamilyIndex = 0;
+  for (size_t i = 0; i < families.size(); ++i)
+    if (families[i] == defaultFamily) defaultFamilyIndex = int(i);
+
+  defineToggleGroup(desc, page, "textMain", "Text");
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("textEnable");
+    p->setLabels("Use This Text", "Use Text", "Use This Text");
+    p->setHint(
+        "Draw the text below and animate it, instead of animating what the input shows. "
+        "Every character is known exactly, so detection has nothing to guess. Off, the "
+        "effect works on its input as before.");
+    p->setDefault(false);
+    addParam(page, p);
+  }
+  {
+    OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam("textBlend");
+    p->setLabels("Input", "Input", "Input");
+    p->setHint(
+        "What happens to the clip this effect is on. Replace: only the text is drawn. "
+        "Text Over Input: the text is drawn over the clip, which stays as it is.");
+    p->appendOption("Replace");
+    p->appendOption("Text Over Input");
+    p->setDefault(0);
+    addParam(page, p);
+  }
+  {
+    OFX::StringParamDescriptor* p = desc.defineStringParam("textString");
+    p->setLabels("Text", "Text", "Text");
+    p->setStringType(OFX::eStringTypeMultiLine);
+    p->setHint("The text to draw. Line breaks start new lines.");
+    p->setDefault("Text Animator");
+    p->setAnimates(false);
+    addParam(page, p);
+  }
+  {
+    OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam("textFont");
+    p->setLabels("Font", "Font", "Font");
+    p->setHint("Any font installed on this computer.");
+    for (const std::string& f : families) p->appendOption(f);
+    p->setDefault(defaultFamilyIndex);
+    p->setAnimates(false);
+    addParamUI(page, p);  // the name below is what renders
+  }
+  {
+    // The styles of the default family to start with; the list follows the
+    // font chosen (syncFontUI).
+    OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam("textStyle");
+    p->setLabels("Style", "Style", "Style");
+    p->setHint("The styles the chosen font has.");
+    for (const std::string& st : rta::fontStyles(defaultFamily)) p->appendOption(st);
+    p->setDefault(0);
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    // What the project stores: names, not list positions. The list of fonts
+    // is this machine's; a project opened where it is different still names the
+    // font it was made with.
+    OFX::StringParamDescriptor* p = desc.defineStringParam("textFontName");
+    p->setLabels("Font Name", "Font Name", "Font Name");
+    p->setDefault("");
+    p->setAnimates(false);
+    addParam(page, p);
+  }
+  {
+    OFX::StringParamDescriptor* p = desc.defineStringParam("textStyleName");
+    p->setLabels("Style Name", "Style Name", "Style Name");
+    p->setDefault("");
+    p->setAnimates(false);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textSize");
+    p->setLabels("Size", "Size", "Size");
+    p->setHint("Font size, as a fraction of the frame's height, so it looks the same at any resolution.");
+    p->setRange(0.001, 5.0);
+    p->setDisplayRange(0.01, 0.4);
+    p->setDefault(0.1);
+    addParam(page, p);
+  }
+  {
+    OFX::RGBAParamDescriptor* p = desc.defineRGBAParam("textColor");
+    p->setLabels("Color", "Color", "Color");
+    p->setDefault(1.0, 1.0, 1.0, 1.0);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textTracking");
+    p->setLabels("Tracking", "Tracking", "Tracking");
+    p->setHint("Extra space after every character, as a fraction of the font size.");
+    p->setRange(-1.0, 5.0);
+    p->setDisplayRange(-0.1, 0.5);
+    p->setDefault(0.0);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textLineSpacing");
+    p->setLabels("Line Spacing", "Line Spacing", "Line Spacing");
+    p->setHint("Distance between lines, as a multiple of the font's own.");
+    p->setRange(0.1, 5.0);
+    p->setDisplayRange(0.5, 2.5);
+    p->setDefault(1.0);
+    addParam(page, p);
+  }
+
+  defineToggleGroup(desc, page, "textLayout", "Layout");
+  {
+    OFX::Double2DParamDescriptor* p = desc.defineDouble2DParam("textCenter");
+    p->setLabels("Center", "Center", "Center");
+    p->setHint("Where the text sits: 0 to 1 across and up the frame. 0.5, 0.5 is the middle.");
+    p->setDefault(0.5, 0.5);
+    p->setDisplayRange(0.0, 0.0, 1.0, 1.0);
+    addParam(page, p);
+  }
+  {
+    OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam("textAnchorH");
+    p->setLabels("Horizontal Anchor", "H Anchor", "Horizontal Anchor");
+    p->setHint("Which side of the text sits on the Center: its left edge, its middle or its right edge.");
+    p->appendOption("Left");
+    p->appendOption("Center");
+    p->appendOption("Right");
+    p->setDefault(1);
+    addParam(page, p);
+  }
+  {
+    OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam("textAnchorV");
+    p->setLabels("Vertical Anchor", "V Anchor", "Vertical Anchor");
+    p->setHint("Which part of the text sits on the Center: its top, its middle or its bottom.");
+    p->appendOption("Top");
+    p->appendOption("Middle");
+    p->appendOption("Bottom");
+    p->setDefault(1);
+    addParam(page, p);
+  }
+  {
+    OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam("textJustify");
+    p->setLabels("Justify", "Justify", "Justify");
+    p->setHint("How lines of different lengths line up with each other.");
+    p->appendOption("Left");
+    p->appendOption("Center");
+    p->appendOption("Right");
+    p->setDefault(1);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textWrap");
+    p->setLabels("Wrap Width", "Wrap", "Wrap Width");
+    p->setHint("Wrap lines longer than this, as a fraction of the frame's width. 0 never wraps.");
+    p->setRange(0.0, 1.0);
+    p->setDisplayRange(0.0, 1.0);
+    p->setDefault(0.0);
+    addParam(page, p);
+  }
+
+  defineToggleGroup(desc, page, "textOutlineGroup", "Outline");
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("textOutline");
+    p->setLabels("Outline", "Outline", "Outline");
+    p->setDefault(false);
+    addParam(page, p);
+  }
+  {
+    OFX::RGBAParamDescriptor* p = desc.defineRGBAParam("textOutlineColor");
+    p->setLabels("Outline Color", "Color", "Outline Color");
+    p->setDefault(0.0, 0.0, 0.0, 1.0);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textOutlineWidth");
+    p->setLabels("Thickness", "Thickness", "Outline Thickness");
+    p->setHint("As a fraction of the font size, outside the letters.");
+    p->setRange(0.0, 1.0);
+    p->setDisplayRange(0.0, 0.2);
+    p->setDefault(0.04);
+    addParam(page, p);
+  }
+
+  defineToggleGroup(desc, page, "textShadowGroup", "Shadow");
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("textShadow");
+    p->setLabels("Drop Shadow", "Shadow", "Drop Shadow");
+    p->setDefault(false);
+    addParam(page, p);
+  }
+  {
+    OFX::RGBAParamDescriptor* p = desc.defineRGBAParam("textShadowColor");
+    p->setLabels("Shadow Color", "Color", "Shadow Color");
+    p->setDefault(0.0, 0.0, 0.0, 0.6);
+    addParam(page, p);
+  }
+  {
+    OFX::Double2DParamDescriptor* p = desc.defineDouble2DParam("textShadowOffset");
+    p->setLabels("Offset", "Offset", "Shadow Offset");
+    p->setHint("How far the shadow falls, across and up, as a fraction of the font size.");
+    p->setDefault(0.04, -0.04);
+    p->setDisplayRange(-0.3, -0.3, 0.3, 0.3);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textShadowSoftness");
+    p->setLabels("Softness", "Softness", "Shadow Softness");
+    p->setHint("Blur, as a fraction of the font size.");
+    p->setRange(0.0, 2.0);
+    p->setDisplayRange(0.0, 0.3);
+    p->setDefault(0.04);
+    addParam(page, p);
+  }
+
+  defineToggleGroup(desc, page, "textBackgroundGroup", "Background");
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("textBackground");
+    p->setLabels("Background", "Background", "Background");
+    p->setHint("A box behind the text. It stays still while the text animates.");
+    p->setDefault(false);
+    addParam(page, p);
+  }
+  {
+    OFX::RGBAParamDescriptor* p = desc.defineRGBAParam("textBackgroundColor");
+    p->setLabels("Background Color", "Color", "Background Color");
+    p->setDefault(0.0, 0.0, 0.0, 0.6);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textBackgroundPadding");
+    p->setLabels("Padding", "Padding", "Background Padding");
+    p->setHint("Space between the text and the edge of the box, as a fraction of the font size.");
+    p->setRange(0.0, 5.0);
+    p->setDisplayRange(0.0, 1.0);
+    p->setDefault(0.25);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textBackgroundRadius");
+    p->setLabels("Corner Radius", "Radius", "Background Corner Radius");
+    p->setRange(0.0, 5.0);
+    p->setDisplayRange(0.0, 0.5);
+    p->setDefault(0.1);
+    addParam(page, p);
+  }
+  {
+    OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam("textBackgroundShape");
+    p->setLabels("Shape", "Shape", "Background Shape");
+    p->appendOption("A Box Per Line");
+    p->appendOption("One Box Around All");
+    p->setDefault(0);
+    addParam(page, p);
+  }
+
+  // Character styling, the way Text+ does it: select characters -- by clicking
+  // them in the viewer, or by number -- and the controls below show and change
+  // just those. What changed is stored per character in textStyles, against
+  // positions in the text, and follows the text when it is edited.
+  defineToggleGroup(desc, page, "textStyling", "Character Styling");
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("charPick");
+    p->setLabels("Select By Clicking", "Select", "Select Characters By Clicking");
+    p->setHint(
+        "Click a character in the viewer to select it; Shift-click or drag to select a run. "
+        "Set the viewer's on-screen controls to \"Open FX Overlay\" to see the selection.");
+    p->setDefault(false);
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    OFX::IntParamDescriptor* p = desc.defineIntParam("charFirst");
+    p->setLabels("First Character", "First", "First Selected Character");
+    p->setHint(
+        "The selection's first character, counted from 0 without spaces -- the numbers Show "
+        "Detection paints.");
+    p->setRange(0, 100000);
+    p->setDisplayRange(0, 40);
+    p->setDefault(0);
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    OFX::IntParamDescriptor* p = desc.defineIntParam("charLast");
+    p->setLabels("Last Character", "Last", "Last Selected Character");
+    p->setHint("The selection's last character. Below First, nothing is selected.");
+    p->setRange(-1, 100000);
+    p->setDisplayRange(-1, 40);
+    p->setDefault(-1);
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    // The selection itself. Select By Clicking, First and Last above are
+    // retired (hidden): a run from First to Last could not hold "these three
+    // words but not the one between", and a string can, and is saved with the
+    // project.
+    OFX::StringParamDescriptor* p = desc.defineStringParam("charSelection");
+    p->setLabels("Selected Characters", "Selection", "Selected Characters");
+    p->setHint(
+        "The characters the controls below style, by number -- the numbers Show Detection "
+        "paints, counted from 0 without spaces: \"0-4, 7, 9-12\". Set Viewer Clicks to Select "
+        "to pick them in the viewer: click one, drag a box around several, hold Shift to add "
+        "to the selection or take a character out. Saved with the project.");
+    p->setDefault("");
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    OFX::PushButtonParamDescriptor* p = desc.definePushButtonParam("charSelectAll");
+    p->setLabels("Select All", "Select All", "Select All Characters");
+    addParamUI(page, p);
+  }
+  {
+    OFX::PushButtonParamDescriptor* p = desc.definePushButtonParam("charSelectNone");
+    p->setLabels("Select None", "Select None", "Clear the Selection");
+    addParamUI(page, p);
+  }
+  {
+    OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam("charFont");
+    p->setLabels("Font", "Font", "Selected Characters' Font");
+    p->setHint("The selected characters' font. Text Font follows the font above.");
+    p->appendOption("Text Font");
+    for (const std::string& f : families) p->appendOption(f);
+    p->setDefault(0);
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    OFX::StringParamDescriptor* p = desc.defineStringParam("charStyle");
+    p->setLabels("Style", "Style", "Selected Characters' Style");
+    p->setHint(
+        "The selected characters' style, by name -- Bold, Italic, Light... Empty uses the text's "
+        "own style, or the regular one of a different font.");
+    p->setDefault("");
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("charSize");
+    p->setLabels("Size", "Size", "Selected Characters' Size");
+    p->setHint("A multiple of the text's size: 2 is twice as big.");
+    p->setRange(0.01, 20.0);
+    p->setDisplayRange(0.25, 3.0);
+    p->setDefault(1.0);
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    OFX::RGBAParamDescriptor* p = desc.defineRGBAParam("charColor");
+    p->setLabels("Color", "Color", "Selected Characters' Color");
+    p->setDefault(1.0, 1.0, 1.0, 1.0);
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("charTracking");
+    p->setLabels("Tracking", "Tracking", "Selected Characters' Tracking");
+    p->setHint("Extra space after each selected character, added to the text's own.");
+    p->setRange(-1.0, 5.0);
+    p->setDisplayRange(-0.1, 0.5);
+    p->setDefault(0.0);
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("charBaseline");
+    p->setLabels("Baseline Shift", "Baseline", "Selected Characters' Baseline Shift");
+    p->setHint("Raise or lower the selected characters, as a fraction of their size.");
+    p->setRange(-5.0, 5.0);
+    p->setDisplayRange(-0.5, 0.5);
+    p->setDefault(0.0);
+    p->setAnimates(false);
+    addParamUI(page, p);
+  }
+  {
+    OFX::PushButtonParamDescriptor* p = desc.definePushButtonParam("charClear");
+    p->setLabels("Clear Selected Styling", "Clear", "Clear the Selected Characters' Styling");
+    addParamUI(page, p);
+  }
+  {
+    OFX::PushButtonParamDescriptor* p = desc.definePushButtonParam("charClearAll");
+    p->setLabels("Clear All Styling", "Clear All", "Clear All Character Styling");
+    addParamUI(page, p);
+  }
+  {
+    // The styling itself: runs of characters and what each changes. Never shown.
+    OFX::StringParamDescriptor* p = desc.defineStringParam("textStyles");
+    p->setLabels("Character Styles", "Styles", "Character Styles");
+    p->setDefault("");
+    p->setAnimates(false);
+    addParam(page, p);
+  }
+
   // -------------------------------------------------------------------- In tab
+  defineToggleGroup(desc, page, "inSetup", "Setup");
   {
     OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("enableIn");
     p->setLabels("In Animation", "In", "Enable In Animation");

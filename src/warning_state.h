@@ -101,9 +101,19 @@ struct DetectedUnit {
   int rank = -1;
 };
 
+// One character of the Text tab's text, for selecting it by clicking.
+struct TextCharBox {
+  int index = 0;  // character number, as the styling selection counts
+  int x1 = 0, y1 = 0, x2 = 0, y2 = 0;  // image pixels, top-down, like the units
+};
+
 struct AnalysisState {
   float slantDegrees = 0.0f;
   bool haveSlant = false;
+
+  // The Text tab, when it is on: every visible character, in order.
+  bool textOn = false;
+  std::vector<TextCharBox> textChars;
 
   int width = 0, height = 0;  // image the units were measured in
   std::vector<DetectedUnit> units;

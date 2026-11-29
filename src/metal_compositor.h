@@ -114,6 +114,19 @@ bool metalCompositeGroups(const MetalImage& dst, const MetalImage& src,
                           const RectI& window, MetalLease& lease, void* queue,
                           const float* pivots = nullptr);
 
+// A host image -- the Text tab's drawn text -- copied into a new GPU buffer for
+// this frame. `hold` keeps the buffer alive; work already encoded against it
+// keeps its own reference, so dropping `hold` after encoding is safe. False if
+// the buffer could not be made.
+bool metalUploadImage(void* queue, const float* data, int width, int height, MetalImage* out,
+                      std::shared_ptr<void>* hold);
+
+// underlay() of compositor.h, on the GPU: `under` and then `input` beneath what
+// dst holds, within `window`. Either may be null. `input` covers dst pixels
+// from (inputX, inputY) for its own size. Committed without waiting.
+bool metalUnderlay(const MetalImage& dst, const MetalImage* under, const MetalImage* input,
+                   int inputX, int inputY, const RectI& window, void* queue);
+
 // Blocks until everything committed to `queue` so far has run. For the test
 // harness, which reads the result back on the CPU; the plugin never calls it.
 void metalFinish(void* queue);

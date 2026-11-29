@@ -247,6 +247,13 @@ struct Segmentation {
 // Runs the full pipeline. Returns an empty Segmentation if nothing was found.
 Segmentation segment(const ImageView& src, const DetectParams& params);
 
+// Folds the units that share a link into one, keeping each member in
+// linkMembers -- the last step of segment(), shared with the Text tab's exact
+// segmentation so a link means the same thing in both. Does not touch
+// labelToGroup; the caller rebuilds it from the final groups.
+void applyLinks(Segmentation& seg, const std::vector<std::vector<int>>& linkGroups,
+                size_t lineCount);
+
 // Cheap content fingerprint of the alpha channel, used to decide whether a
 // cached Segmentation is still valid. Subsamples, so it is O(pixels/64).
 uint64_t hashAlpha(const ImageView& src, float threshold);

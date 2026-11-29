@@ -179,7 +179,8 @@ inline bool HostHasButtonRow()
  * how the second row of a two-row tab bar starts out.
  */
 inline bool DefineButtonRow(OFX::ImageEffectDescriptor& desc, const char* name, const char* hint,
-                            const std::vector<TabSpec>& tabs, int defaultIndex)
+                            const std::vector<TabSpec>& tabs, int defaultIndex,
+                            const char* label = "", const char* parent = nullptr)
 {
     const std::string faces = HostHasButtonRow() ? TabFacesDir(desc) : std::string();
     if (faces.empty()) return false;
@@ -190,8 +191,10 @@ inline bool DefineButtonRow(OFX::ImageEffectDescriptor& desc, const char* name, 
     if (st != kOfxStatOK || !props) return false;
 
     OfxPropertySuiteV1* p = OFX::Private::gPropSuite;
-    p->propSetString(props, kOfxPropLabel, 0, "");     // no label column: the row is the control
+    // Empty: no label column, the row is the control (the tab bar).
+    p->propSetString(props, kOfxPropLabel, 0, label ? label : "");
     p->propSetString(props, kOfxParamPropScriptName, 0, name);
+    if (parent && *parent) p->propSetString(props, kOfxParamPropParent, 0, parent);
     p->propSetString(props, kOfxParamPropHint, 0, hint);
 
     // Navigation, not a value: nothing to keyframe, undo, save or render.

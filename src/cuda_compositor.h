@@ -99,19 +99,23 @@ class CudaScratch {
   void releaseTiles(void* stream);
 
   size_t bytes() const {
-    return tileBytes_[0] + tileBytes_[1] + tapBytes_ + (accum_ ? sizeof(*accum_) : 0);
+    size_t t = tapBytes_ + (accum_ ? sizeof(*accum_) : 0);
+    for (size_t b : tileBytes_) t += b;
+    return t;
   }
 
  private:
   unsigned long long* accum_ = nullptr;
   void* taps_ = nullptr;
   size_t tapBytes_ = 0;
-  void* tiles_[2] = {nullptr, nullptr};
-  size_t tileBytes_[2] = {0, 0};
+  // 0 and 1: the blur tiles. 2 and 3: the Text tab's text and background,
+  // uploaded each frame (cudaUploadImage). Same lifetime rules for all four.
+  void* tiles_[4] = {nullptr, nullptr, nullptr, nullptr};
+  size_t tileBytes_[4] = {0, 0, 0, 0};
   // Largest asked of each tile since the last trim. Per tile, because the
   // second is only ever used by blur: a frame without blur must be able to
   // give it back while the first stays busy.
-  size_t peak_[2] = {0, 0};
+  size_t peak_[4] = {0, 0, 0, 0};
   bool tried_ = false;
   int async_ = -1;  // stream-ordered allocation supported: -1 not yet asked
 
@@ -176,6 +180,20 @@ uint64_t cudaHashAlpha(const float* srcDev, std::ptrdiff_t srcStrideFloats, int 
 
 bool cudaClearWindow(float* dstDev, std::ptrdiff_t dstStrideFloats, int width, int height,
                      const RectI& window, void* stream);
+
+// The Text tab's drawn text (which 0) or background (which 1), copied to the
+// device for this frame into the scratch. Top-down, stride width * 4. Null if it
+// could not be.
+float* cudaUploadImage(const float* host, int width, int height, int which, CudaScratch& scratch,
+                       void* stream);
+
+// underlay() of compositor.h on the device: `under` and then `input` beneath
+// what dst holds, within `window`. Either may be null. `input` covers dst
+// pixels from (inputX, inputY), inputW x inputH.
+bool cudaUnderlay(float* dstDev, std::ptrdiff_t dstStrideFloats, int width, int height,
+                  const float* underDev, std::ptrdiff_t underStrideFloats, const float* inputDev,
+                  std::ptrdiff_t inputStrideFloats, int inputX, int inputY, int inputW, int inputH,
+                  const RectI& window, void* stream);
 
 // Clears `window` then composites every visible group. Mirrors
 // compositeGroups() exactly, including the group-major `taps` layout.

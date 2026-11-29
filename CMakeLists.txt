@@ -31,10 +31,14 @@ add_library(rta_core STATIC
   src/animator.cpp
   src/compositor.cpp
   src/diagnostics.cpp
+  src/text_engine.cpp
 )
 target_include_directories(rta_core PUBLIC src)
+# stb_truetype, for the Text tab's fonts (text_engine.cpp).
+target_include_directories(rta_core PRIVATE external/stb)
 if(MSVC)
   target_compile_options(rta_core PRIVATE /W4 /fp:fast)
+  target_compile_definitions(rta_core PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
 # ------------------------------------------------------------------- OFX plugin
@@ -84,7 +88,8 @@ endif()
 if(APPLE)
   target_sources(TextAnimator PRIVATE src/preset_io_mac.mm)
   set_source_files_properties(src/preset_io_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(TextAnimator PRIVATE "-framework AppKit" "-framework UniformTypeIdentifiers")
+  target_link_libraries(TextAnimator PRIVATE "-framework AppKit" "-framework UniformTypeIdentifiers"
+    "-framework CoreGraphics")
 endif()
 
 # ------------------------------------------------------------------ Metal path
@@ -211,4 +216,13 @@ target_include_directories(segtest PRIVATE external/stb)
 if(MSVC)
   set_property(TARGET segtest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_compile_definitions(segtest PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
+# The Text tab's engine on its own: fonts, layout, drawing, exact segmentation.
+add_executable(texttest tools/texttest.cpp)
+target_link_libraries(texttest PRIVATE rta_core)
+target_include_directories(texttest PRIVATE external/stb)
+if(MSVC)
+  set_property(TARGET texttest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_definitions(texttest PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()

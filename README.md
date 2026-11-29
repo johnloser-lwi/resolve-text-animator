@@ -145,13 +145,29 @@ The Inspector is split into tabs, so only one part of the effect shows at a
 time. On the Edit page they are two rows of buttons; on the Fusion page, Fusion's
 own buttons; anywhere else, one **Section** dropdown. The tab is navigation only:
 it is not saved, not undone and never re-renders. Above the tabs, on every tab:
-the **Timing** status line, **Show Detection** and **Show Timeline**.
+the **Timing** status line, **Show Detection**, **Show Timeline** and **Viewer
+Clicks**.
+
+**Viewer Clicks** is one row of radio buttons that decides what a click in the
+viewer does, so two modes never fight over the same click:
+
+| Button | A click in the viewer... |
+|---|---|
+| **Off** | does nothing -- except that with Show Detection on, a drag across units merges them and Alt-click splits one, as before |
+| **Select** | picks characters to style (Text tab): click one, drag a box around several, Shift to add to the selection or take a character out; a click on empty space clears it |
+| **Order** | gives the clicked element the next place in the reveal (switches Order to Manual and Show Detection on) |
+| **Link** | links the clicked elements, or those inside a dragged box, into one (switches Show Detection on) |
+| **Sequence** | cues the clicked element to start at the playhead |
+
+It starts at Off whenever a project opens. Use the viewer's **Open FX Overlay**
+on-screen controls on the Edit page.
 
 | Tab | Groups and controls |
 |---|---|
+| **Text** | **Text**: Use This Text, Input (Replace / Text Over Input), Text, Font, Style, Size, Color, Tracking, Line Spacing · **Layout**: Center, Horizontal and Vertical Anchor, Justify, Wrap Width · **Outline**: on/off, colour, thickness · **Shadow**: on/off, colour, offset, softness · **Background**: on/off, colour, padding, corner radius, a box per line or one round all · **Character Styling**: Selected Characters, Select All / None, and the selection's Font, Style, Size, Color, Tracking and Baseline Shift; Clear Selected / All Styling. Off, only the switch shows |
 | **In** | **Setup**: In Animation, Animate By (Character / Word / Line / Object), Animation (Fade, Slide + Fade) · **Timing**: Set Start to Playhead, Start / Duration / Stagger (**frames**, from the clip's first frame; fractional stagger allowed), Stagger by Length · **Motion**: Distance Units (% of Frame Height, % of Text Height, Pixels), Slide Distance / Angle (90° rises from below), Start Scale / Rotation / Blur · **Easing**: Easing (Linear, Smoothstep, Cubic Out, Back Out, Custom), Show Curve Editor, Curve X1–Y2 |
 | **Out** | **Setup**: Out Animation, Link to In, Mirror, Out Animate By, Out Animation Type · **Timing**: Set End to Playhead, End Offset (frames before the clip end at which it finishes), Clip Length Override, Out Duration / Stagger · **Motion**: Out Slide Distance / Angle, Out End Scale / Rotation / Blur, Out Easing. All but the first three apply only with Link to In off |
-| **Order** | **Order**: Order (Forward, Reverse, Center Out, Random, Manual), Line Order, Random Seed, Manual Order, Set Order By Clicking · **Links**: Link Elements, Link By Clicking · **Sequence**: Sequence, Sequence By Clicking · **Reveal Range**: Start At / End At Element, One Element Per Clip, Isolate · **Out Order**: the exit's own Order, Line Order and Random Seed |
+| **Order** | **Order**: Order (Forward, Reverse, Center Out, Random, Manual), Line Order, Random Seed, Manual Order · **Links**: Link Elements · **Sequence**: Sequence · **Reveal Range**: Start At / End At Element, One Element Per Clip, Isolate · **Out Order**: the exit's own Order, Line Order and Random Seed |
 | **Detect** | **Detection**: Alpha Threshold, Word Gap, Character Gap, Character Padding, Min Mark Size, Auto Italic, Italic Slant, Reference Text · **Overrides**: Merge At, Split Before, Clear Overrides |
 | **Spacing** | **Tracking**: Offset, Anchor · **Line Spacing**: Offset, Anchor |
 | **Render** | **Motion Blur**: Motion Blur, Shutter Angle (180° = normal cine shutter), Samples, Adaptive Samples, Sample Density |
@@ -164,6 +180,64 @@ to hide: see the comment on `kToggleGroups` in `src/plugin.cpp`.
 Line Order flips which line goes first while words still read left-to-right
 within each line — which `Order > Reverse` cannot express, since it reverses
 those too.
+
+### The Text tab
+
+Off -- the default -- the effect animates whatever its input shows, exactly as
+before. Tick **Use This Text** and it draws its own text instead, and animates
+that. **Input** decides what happens to the clip it is on: **Replace** draws only
+the text; **Text Over Input** draws it over the clip.
+
+Because the plugin draws every character itself, nothing is detected: each
+pixel already belongs to a known character, words come from the spaces and
+lines from the layout. Show Detection's numbers, Manual Order, Merge At, Split
+Before, links and the Sequence all work on these characters the same way they do
+on a detected title.
+
+Fonts are the ones installed on the machine. The project stores the font's
+**name**, not its place in the list, so it opens with the right font wherever
+that font is installed. Size, Tracking, offsets and padding are fractions of the
+frame or of the font size, so a title looks the same at 1080p, 4K and in proxy.
+The background stays still while the text animates over it.
+
+**Character styling** works as in Text+. Select characters -- set Viewer Clicks
+to **Select** and click them in the viewer, drag a box over several, or hold
+Shift to add and take away -- and the styling controls show the selection's
+values; changing one changes it for the selection only. The selection is
+**Selected Characters**, a list of the numbers Show Detection paints, counted
+from 0 without spaces: `0-4, 7, 9-12`. It need not be one run, it can be typed
+or corrected by hand, and it is saved with the project. Within a run the spaces
+between the characters are styled too; between separate picks they are not. Styling is stored against positions in the text and follows the
+characters when the text is edited: typing inside a styled run continues its
+style, typing elsewhere does not.
+
+`build/texttest` draws text to a PNG outside Resolve (`texttest out.png --text
+"Hello" --outline 0.05 --boxes`), lists the installed fonts (`--fonts`), and
+checks the styling logic (`--selftest`).
+
+### Text Animator Title
+
+The Text tab as a **Fusion Title**: in the Edit page's Effects Library under
+**Titles**, it drops on the timeline as a clip of its own, like any title, with
+no clip underneath. Inside is a transparent Background, which gives it the
+timeline's frame size, into Text Animator with the Text tab on.
+
+It is a Fusion **group**, not a macro: on the Fusion page it opens like any
+group, so the nodes inside can be selected and changed, and others added
+between them. Titles inserted before this change are macros and stay closed;
+insert the title again to get the group.
+
+Its Inspector has pages of its own -- **Text**, **Styling**, **Animate In**,
+**Animate Out**, **Order** and **Render** -- holding Text Animator's controls.
+Inside the title the plugin does not hide controls by tab (the title sets a
+hidden `macroLayout` switch on it); the pages do that sorting instead. A title
+preset with other starting settings -- a font, a look, an animation -- is the
+same title with different values in the script's `INNER_VALUES`.
+
+`fusion/Text Animator Title.setting` is generated by `tools/make_title_macro.py`
+from one list of pages and controls: to publish another control, add its name
+there and run the script. `install.sh` and `install.ps1` copy it into the user's
+Fusion Titles folder.
 
 ### In and out animations
 
@@ -391,6 +465,9 @@ Tune detection here, not in Resolve — the loop is seconds instead of a relaunc
 | `src/plugin.cpp` | OFX glue: params, render dispatch |
 | `src/preset_io*` | preset folder and the native Save/Load dialogs (Win32, AppKit) |
 | `mac/` | the bundle's `Info.plist` template |
+| `src/text_engine.*` | the Text tab: fonts, layout, drawing, character styling, exact segmentation |
+| `tools/texttest.cpp` | the Text tab's engine outside Resolve |
+| `fusion/` | the Text Animator Title, a Fusion title (a group); `tools/make_title_macro.py` writes it |
 | `src/button_row.h` | Resolve's undocumented button row, used for the Inspector tabs (from Multi Transform) |
 | `packaging/tab-faces/` | the tab buttons' face images, copied into the bundle; `scripts/make-tab-faces.py` draws them |
 | `src/interact/` | viewer overlay: draw-suite wrappers and the curve editor |

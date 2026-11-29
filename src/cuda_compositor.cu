@@ -209,6 +209,44 @@ __global__ void blendTileKernel(float* dst, std::ptrdiff_t dstStride, const floa
   o[3] = a + o[3] * ia;
 }
 
+// The Text tab's background, and in Text Over Input the clip, UNDER what dst
+// holds: dst = dst + (under + input * (1 - under.a)) * (1 - dst.a). Mirrors the
+// CPU underlay().
+__global__ void underlayKernel(float* dst, std::ptrdiff_t dstStride, const float* under,
+                               std::ptrdiff_t underStride, const float* input,
+                               std::ptrdiff_t inputStride, int inputX, int inputY, int inputW,
+                               int inputH, int x0, int y0, int w, int h) {
+  const int lx = blockIdx.x * blockDim.x + threadIdx.x;
+  const int ly = blockIdx.y * blockDim.y + threadIdx.y;
+  if (lx >= w || ly >= h) return;
+  const int x = x0 + lx, y = y0 + ly;
+  float u[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  if (under) {
+    const float* p = under + underStride * y + std::ptrdiff_t(x) * 4;
+    u[0] = p[0];
+    u[1] = p[1];
+    u[2] = p[2];
+    u[3] = p[3];
+  }
+  if (input) {
+    const int ix = x - inputX, iy = y - inputY;
+    if (ix >= 0 && iy >= 0 && ix < inputW && iy < inputH) {
+      const float* p = input + inputStride * iy + std::ptrdiff_t(ix) * 4;
+      const float k = 1.0f - u[3];
+      u[0] += p[0] * k;
+      u[1] += p[1] * k;
+      u[2] += p[2] * k;
+      u[3] += p[3] * k;
+    }
+  }
+  float* o = dst + dstStride * y + std::ptrdiff_t(x) * 4;
+  const float k = 1.0f - o[3];
+  o[0] += u[0] * k;
+  o[1] += u[1] * k;
+  o[2] += u[2] * k;
+  o[3] += u[3] * k;
+}
+
 __global__ void dimKernel(float* dst, std::ptrdiff_t dstStride, const float* src,
                           std::ptrdiff_t srcStride, int x0, int y0, int w, int h, float factor) {
   const int lx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -401,11 +439,12 @@ CudaScratch::~CudaScratch() {
   // does. cudaFree accepts stream-ordered allocations too.
   if (accum_) cudaFree(accum_);
   if (taps_) cudaFree(taps_);
-  for (int i = 0; i < 2; ++i)
-    if (tiles_[i]) cudaFree(tiles_[i]);
+  for (void*& t : tiles_) {
+    if (t) cudaFree(t);
+    t = nullptr;
+  }
   accum_ = nullptr;
   taps_ = nullptr;
-  tiles_[0] = tiles_[1] = nullptr;
 }
 
 void* CudaScratch::allocate(size_t bytes, void* stream) {
@@ -437,7 +476,7 @@ void CudaScratch::trim(void* stream) {
   // last render needed are. Four, so a blur shrinking frame by frame reallocates
   // a few times on the way down rather than every frame.
   constexpr size_t kWorthFreeing = size_t(64) << 20;
-  for (int i = 0; i < 2; ++i) {
+  for (int i = 0; i < 4; ++i) {
     if (tiles_[i] && tileBytes_[i] > kWorthFreeing && tileBytes_[i] > peak_[i] * 4) {
       release(tiles_[i], stream);
       tiles_[i] = nullptr;
@@ -448,7 +487,7 @@ void CudaScratch::trim(void* stream) {
 }
 
 void CudaScratch::releaseTiles(void* stream) {
-  for (int i = 0; i < 2; ++i) {
+  for (int i = 0; i < 4; ++i) {
     release(tiles_[i], stream);
     tiles_[i] = nullptr;
     tileBytes_[i] = 0;
@@ -457,7 +496,7 @@ void CudaScratch::releaseTiles(void* stream) {
 }
 
 void* CudaScratch::tileBuffer(int which, size_t bytes, void* stream) {
-  if (bytes == 0 || which < 0 || which > 1) return nullptr;
+  if (bytes == 0 || which < 0 || which > 3) return nullptr;
   peak_[which] = std::max(peak_[which], bytes);
   if (tiles_[which] && tileBytes_[which] >= bytes) return tiles_[which];
   release(tiles_[which], stream);
@@ -777,6 +816,36 @@ bool cudaClearWindow(float* dstDev, std::ptrdiff_t dstStride, int width, int hei
   clearKernel<<<gridFor(win.width(), win.height(), block), block, 0, asStream(stream)>>>(
       dstDev, dstStride, win.x1, win.y1, win.width(), win.height());
   RTA_CUDA_OK(cudaGetLastError());
+  return true;
+}
+
+float* cudaUploadImage(const float* host, int width, int height, int which, CudaScratch& scratch,
+                       void* stream) {
+  if (!host || width <= 0 || height <= 0 || which < 0 || which > 1) return nullptr;
+  const size_t bytes = size_t(width) * size_t(height) * 4 * sizeof(float);
+  float* dev = static_cast<float*>(scratch.tileBuffer(2 + which, bytes, stream));
+  if (!dev) return nullptr;
+  // From pageable memory this returns once the source has been staged, so the
+  // host image need not outlive the call.
+  if (cudaMemcpyAsync(dev, host, bytes, cudaMemcpyHostToDevice, asStream(stream)) != cudaSuccess)
+    return nullptr;
+  return dev;
+}
+
+bool cudaUnderlay(float* dstDev, std::ptrdiff_t dstStride, int width, int height,
+                  const float* underDev, std::ptrdiff_t underStride, const float* inputDev,
+                  std::ptrdiff_t inputStride, int inputX, int inputY, int inputW, int inputH,
+                  const RectI& window, void* stream) {
+  if (!dstDev) return false;
+  if (!underDev && !inputDev) return true;
+  const RectI win = intersect(window, RectI{0, 0, width, height});
+  if (win.empty()) return true;
+  const dim3 block(16, 16);
+  underlayKernel<<<gridFor(win.width(), win.height(), block), block, 0, asStream(stream)>>>(
+      dstDev, dstStride, underDev, underStride, inputDev, inputStride, inputX, inputY, inputW,
+      inputH, win.x1, win.y1, win.width(), win.height());
+  RTA_CUDA_OK(cudaGetLastError());
+  RTA_CUDA_OK(cudaStreamSynchronize(asStream(stream)));
   return true;
 }
 

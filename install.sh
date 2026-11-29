@@ -89,6 +89,15 @@ installed="$target/Contents/MacOS/TextAnimator.ofx"
 codesign --verify "$target" >/dev/null 2>&1 || die "The installed bundle fails codesign --verify."
 
 ok "Verified: $installed"
+
+# The Fusion title: Text Animator wrapped as "Text Animator Title" (fusion/,
+# made by tools/make_title_macro.py). Into this user's own Fusion Titles, so
+# no administrator rights; Resolve lists it under Effects > Titles.
+titles="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Templates/Edit/Titles"
+step "Installing the Text Animator Title to Fusion Titles"
+mkdir -p "$titles"
+cp "$repo/fusion/Text Animator Title.setting" "$titles/" || die "Could not copy the title to $titles"
+ok "Installed: $titles/Text Animator Title.setting"
 echo
 printf '\033[32mInstalled successfully.\033[0m\n'
 echo
@@ -97,3 +106,4 @@ echo "  1. Start DaVinci Resolve."
 echo "  2. Put a Text+ on its own track over any clip."
 echo "  3. Apply OpenFX > Filters > Text > 'Text Animator' to the Text+ clip."
 echo "  4. Turn on 'Show Detection' first to confirm the words are found."
+echo "  Or: Effects > Titles > Text Animator Title, a title that sets its own text."

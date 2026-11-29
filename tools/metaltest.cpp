@@ -27,6 +27,7 @@
 #include "animator.h"
 #include "compositor.h"
 #include "metal_compositor.h"
+#include "text_engine.h"
 #include "segmentation.h"
 
 namespace {
@@ -100,29 +101,48 @@ int main(int argc, char** argv) {
   }
 
   int w = 0, h = 0, n = 0;
-  unsigned char* png = stbi_load(argv[1], &w, &h, &n, 4);
-  if (!png) {
-    std::fprintf(stderr, "cannot read %s\n", argv[1]);
-    return 1;
+  std::vector<float> src;
+  // "text:Hello world" instead of a PNG: the Text tab's engine draws it -- with
+  // an outline, a shadow and a background -- and segments it exactly, and each
+  // frame then also runs the underlay, background and an input clip beneath.
+  std::shared_ptr<const rta::TextRaster> textRaster;
+  const bool textMode = !std::strncmp(argv[1], "text:", 5);
+  if (textMode) {
+    rta::TextSettings ts;
+    ts.text = argv[1] + 5;
+    ts.family = rta::defaultFontFamily();
+    ts.style = "Bold";
+    ts.size = 0.12f;
+    ts.outline = ts.shadow = ts.background = true;
+    w = 1920;
+    h = 1080;
+    textRaster = rta::renderText(ts, w, h);
+    src = textRaster->glyphs;
+  } else {
+    unsigned char* png = stbi_load(argv[1], &w, &h, &n, 4);
+    if (!png) {
+      std::fprintf(stderr, "cannot read %s\n", argv[1]);
+      return 1;
+    }
+    src.resize(size_t(w) * h * 4);
+    for (size_t i = 0; i < size_t(w) * h; ++i) {
+      const float a = png[i * 4 + 3] / 255.0f;
+      src[i * 4 + 0] = (png[i * 4 + 0] / 255.0f) * a;
+      src[i * 4 + 1] = (png[i * 4 + 1] / 255.0f) * a;
+      src[i * 4 + 2] = (png[i * 4 + 2] / 255.0f) * a;
+      src[i * 4 + 3] = a;
+    }
+    stbi_image_free(png);
   }
-  std::vector<float> src(size_t(w) * h * 4);
-  for (size_t i = 0; i < size_t(w) * h; ++i) {
-    const float a = png[i * 4 + 3] / 255.0f;
-    src[i * 4 + 0] = (png[i * 4 + 0] / 255.0f) * a;
-    src[i * 4 + 1] = (png[i * 4 + 1] / 255.0f) * a;
-    src[i * 4 + 2] = (png[i * 4 + 2] / 255.0f) * a;
-    src[i * 4 + 3] = a;
-  }
-  stbi_image_free(png);
 
   rta::ImageView srcView{src.data(), w, h, std::ptrdiff_t(w) * 4};
-  const rta::Segmentation seg = rta::segment(srcView, p);
+  const rta::Segmentation seg = textMode ? rta::segmentText(*textRaster, p) : rta::segment(srcView, p);
 
   rta::Segmentation charSeg;
   if (sp.needsPerCharacter()) {
     rta::DetectParams cp = p;
     cp.mode = rta::GroupMode::Character;
-    charSeg = rta::segment(srcView, cp);
+    charSeg = textMode ? rta::segmentText(*textRaster, cp) : rta::segment(srcView, cp);
   }
   const rta::Segmentation& unitSeg = sp.needsPerCharacter() ? charSeg : seg;
   const std::vector<int> unitToGroup = rta::mapUnitsToGroups(unitSeg, seg);
@@ -203,6 +223,31 @@ int main(int argc, char** argv) {
   const int taps = rta::tapCount(anim);
   const rta::RectI window{0, 0, w, h};
 
+  // Text mode: the input clip that goes under everything, smaller than the frame
+  // and offset into it, as a host may hand one over -- bottom-up and padded.
+  const int inW = w - 300, inH = h - 200, inX = 120, inY = 70;
+  std::vector<float> inputImg(size_t(inW) * inH * 4);
+  for (int y = 0; y < inH; ++y)
+    for (int x = 0; x < inW; ++x) {
+      float* q = &inputImg[(size_t(y) * inW + x) * 4];
+      const float a = ((x / 40 + y / 40) & 1) ? 1.0f : 0.5f;
+      q[0] = 0.2f * a;
+      q[1] = (float(x) / inW) * a;
+      q[2] = (float(y) / inH) * a;
+      q[3] = a;
+    }
+  HostLayout inL{inW, inH, std::ptrdiff_t(inW) * 4 + 16, 40};
+  std::vector<float> inHost(inL.floats(), -9.0f);
+  for (int y = 0; y < inH; ++y)
+    std::memcpy(&inHost[inL.index(0, y)], &inputImg[size_t(y) * inW * 4], size_t(inW) * 4 * sizeof(float));
+  void* inBuf = textMode ? rta::metalCreateBuffer(queue, inHost.size() * sizeof(float), inHost.data()) : nullptr;
+  const rta::MetalImage inM = textMode ? inL.view(inBuf) : rta::MetalImage{};
+  const rta::ImageView inView{inputImg.data(), inW, inH, std::ptrdiff_t(inW) * 4};
+  const rta::ImageView underView =
+      textMode && !textRaster->under.empty()
+          ? rta::ImageView{const_cast<float*>(textRaster->under.data()), w, h, std::ptrdiff_t(w) * 4}
+          : rta::ImageView{};
+
   std::vector<float> cpu(size_t(w) * h * 4);
   rta::ImageView cpuView{cpu.data(), w, h, std::ptrdiff_t(w) * 4};
 
@@ -227,6 +272,7 @@ int main(int argc, char** argv) {
 
     auto c0 = clock::now();
     rta::compositeGroups(cpuView, srcView, unitSeg, ct, taps, window, pivotData);
+    if (textMode) rta::underlay(cpuView, underView.valid() ? &underView : nullptr, &inView, inX, inY, window);
     auto c1 = clock::now();
 
     {
@@ -238,6 +284,17 @@ int main(int argc, char** argv) {
         std::printf("frame %2d: metalCompositeGroups FAILED\n", f);
         ++failures;
         continue;
+      }
+    }
+    if (textMode) {
+      // The background goes up the way the plugin sends it: a fresh upload.
+      rta::MetalImage underM;
+      std::shared_ptr<void> hold;
+      const bool haveUnder =
+          underView.valid() && rta::metalUploadImage(queue, textRaster->under.data(), w, h, &underM, &hold);
+      if (!rta::metalUnderlay(dstM, haveUnder ? &underM : nullptr, &inM, inX, inY, window, queue)) {
+        std::printf("frame %2d: metalUnderlay FAILED\n", f);
+        ++failures;
       }
     }
     rta::metalFinish(queue);

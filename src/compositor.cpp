@@ -262,3 +262,45 @@ void compositeGroups(const ImageView& dst, const ImageView& src, const Segmentat
 }
 
 }  // namespace rta
+
+namespace rta {
+
+void underlay(const ImageView& dst, const ImageView* under, const ImageView* input, int inputX,
+              int inputY, const RectI& window) {
+  if (!dst.valid()) return;
+  const bool haveUnder = under && under->valid();
+  const bool haveInput = input && input->valid();
+  if (!haveUnder && !haveInput) return;
+  const RectI win = intersect(window, RectI{0, 0, dst.width, dst.height});
+  for (int y = win.y1; y < win.y2; ++y) {
+    float* o = dst.at(win.x1, y);
+    for (int x = win.x1; x < win.x2; ++x, o += 4) {
+      float u[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+      if (haveUnder && x < under->width && y < under->height) {
+        const float* p = under->at(x, y);
+        u[0] = p[0];
+        u[1] = p[1];
+        u[2] = p[2];
+        u[3] = p[3];
+      }
+      if (haveInput) {
+        const int ix = x - inputX, iy = y - inputY;
+        if (ix >= 0 && iy >= 0 && ix < input->width && iy < input->height) {
+          const float* p = input->at(ix, iy);
+          const float k = 1.0f - u[3];
+          u[0] += p[0] * k;
+          u[1] += p[1] * k;
+          u[2] += p[2] * k;
+          u[3] += p[3] * k;
+        }
+      }
+      const float k = 1.0f - o[3];
+      o[0] += u[0] * k;
+      o[1] += u[1] * k;
+      o[2] += u[2] * k;
+      o[3] += u[3] * k;
+    }
+  }
+}
+
+}  // namespace rta

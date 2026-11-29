@@ -29,4 +29,15 @@ void compositeGroups(const ImageView& dst, const ImageView& src, const Segmentat
                      const std::vector<GroupTransform>& transforms, int taps,
                      const RectI& renderWindow, const float* pivots = nullptr);
 
+// Puts layers UNDER what dst already holds, within `window`: first `under`, then
+// `input` beneath that. Both premultiplied; either may be null.
+//
+//   dst = dst + (under + input * (1 - under.a)) * (1 - dst.a)
+//
+// The Text tab's background (`under`, the same size as dst) and, in Text Over
+// Input, the clip itself (`input`, which covers dst pixels inputX.. and
+// inputY.. for its own width and height -- the host may hand it over smaller).
+void underlay(const ImageView& dst, const ImageView* under, const ImageView* input, int inputX,
+              int inputY, const RectI& window);
+
 }  // namespace rta

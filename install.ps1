@@ -148,6 +148,14 @@ try {
     if ($srcHash -ne $dstHash) { throw "Installed binary does not match the built binary." }
 
     Write-Ok "Verified: $installed"
+
+    # The Fusion title: Text Animator wrapped as "Text Animator Title" (fusion\,
+    # made by tools\make_title_macro.py), into this user's own Fusion Titles.
+    $titles = Join-Path $env:APPDATA "Blackmagic Design\DaVinci Resolve\Support\Fusion\Templates\Edit\Titles"
+    Write-Step "Installing the Text Animator Title to Fusion Titles"
+    New-Item -ItemType Directory -Force -Path $titles | Out-Null
+    Copy-Item (Join-Path $repo "fusion\Text Animator Title.setting") -Destination $titles -Force -ErrorAction Stop
+    Write-Ok "Installed: $(Join-Path $titles 'Text Animator Title.setting')"
     Write-Host ""
     Write-Host "Installed successfully." -ForegroundColor Green
     Write-Host ""
@@ -156,6 +164,7 @@ try {
     Write-Host "  2. Put a Text+ on its own track over any clip."
     Write-Host "  3. Apply OpenFX > Filters > Text > 'Text Animator' to the Text+ clip."
     Write-Host "  4. Turn on 'Show Detection' first to confirm the words are found."
+    Write-Host "  Or: Effects > Titles > Text Animator Title, a title that sets its own text."
 
     $exitCode = 0
 }

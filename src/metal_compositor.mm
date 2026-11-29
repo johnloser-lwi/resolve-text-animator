@@ -254,6 +254,44 @@ kernel void hashKernel(device const float* src [[buffer(0)]],
   const uint carry = (old + lo < old) ? 1u : 0u;
   atomic_fetch_add_explicit(&acc[1], hi + carry, memory_order_relaxed);
 }
+
+// The Text tab's background, and in Text Over Input the clip, UNDER what dst
+// holds: dst = dst + (under + input * (1 - under.a)) * (1 - dst.a).
+struct UnderArgs {
+  Img dst, under, input;
+  int x0, y0, w, h;
+  int inputX, inputY;
+  int haveUnder, haveInput;
+};
+
+kernel void underlayKernel(device float* dst [[buffer(0)]],
+                           device const float* under [[buffer(1)]],
+                           device const float* input [[buffer(2)]],
+                           constant UnderArgs& a [[buffer(3)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+  const int lx = int(gid.x), ly = int(gid.y);
+  if (lx >= a.w || ly >= a.h) return;
+  const int x = a.x0 + lx, y = a.y0 + ly;
+  float4 u = float4(0.0f);
+  if (a.haveUnder != 0 && x < a.under.width && y < a.under.height) {
+    const long p = px(a.under, x, y);
+    u = float4(under[p], under[p + 1], under[p + 2], under[p + 3]);
+  }
+  if (a.haveInput != 0) {
+    const int ix = x - a.inputX, iy = y - a.inputY;
+    if (ix >= 0 && iy >= 0 && ix < a.input.width && iy < a.input.height) {
+      const long p = px(a.input, ix, iy);
+      const float k = 1.0f - u.w;
+      u += float4(input[p], input[p + 1], input[p + 2], input[p + 3]) * k;
+    }
+  }
+  const long o = px(a.dst, x, y);
+  const float k = 1.0f - dst[o + 3];
+  dst[o] += u.x * k;
+  dst[o + 1] += u.y * k;
+  dst[o + 2] += u.z * k;
+  dst[o + 3] += u.w * k;
+}
 )MSL";
 
 namespace {
@@ -295,6 +333,13 @@ struct HashArgs {
   float threshold;
   int32_t pad;
 };
+struct UnderArgs {
+  Img dst, under, input;
+  int32_t x0, y0, w, h;
+  int32_t inputX, inputY;
+  int32_t haveUnder, haveInput;
+};
+static_assert(sizeof(UnderArgs) == 104, "UnderArgs must match the MSL struct");
 static_assert(sizeof(Img) == 24, "Img must match the MSL struct");
 static_assert(sizeof(DevTap) == 28, "DevTap must match the MSL struct");
 static_assert(sizeof(ClearArgs) == 40, "ClearArgs must match the MSL struct");
@@ -323,7 +368,7 @@ double nowSeconds() {
 // ---------------------------------------------------------------- pipelines
 
 struct Pipelines {
-  id<MTLComputePipelineState> clear, tile, box, blend, hash;
+  id<MTLComputePipelineState> clear, tile, box, blend, hash, under;
 };
 
 std::mutex& pipelineMutex() {
@@ -366,7 +411,8 @@ std::shared_ptr<Pipelines> compilePipelines(id<MTLDevice> dev) {
   p->box = make("boxPassKernel");
   p->blend = make("blendTileKernel");
   p->hash = make("hashKernel");
-  if (!p->clear || !p->tile || !p->box || !p->blend || !p->hash) return nullptr;
+  p->under = make("underlayKernel");
+  if (!p->clear || !p->tile || !p->box || !p->blend || !p->hash || !p->under) return nullptr;
   return p;
 }
 
@@ -937,6 +983,69 @@ bool metalCompositeGroups(const MetalImage& dst, const MetalImage& src,
       }
     }];
     lease.handedOff_ = true;
+    [cmd commit];
+    return true;
+  }
+}
+
+bool metalUploadImage(void* queue, const float* data, int width, int height, MetalImage* out,
+                      std::shared_ptr<void>* hold) {
+  if (!queue || !data || width <= 0 || height <= 0 || !out || !hold) return false;
+  @autoreleasepool {
+    id<MTLDevice> dev = asQueue(queue).device;
+    const size_t bytes = size_t(width) * size_t(height) * 4 * sizeof(float);
+    // Shared storage: on Apple silicon the GPU reads it where it lies. A Mac
+    // with its own video memory reads it across the bus, once per frame.
+    id<MTLBuffer> b = [dev newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared];
+    if (!b) return false;
+    void* raw = (__bridge_retained void*)b;
+    *hold = std::shared_ptr<void>(raw, [](void* p) {
+      if (p) CFBridgingRelease(p);
+    });
+    out->buffer = raw;
+    out->width = width;
+    out->height = height;
+    out->rowStride = std::ptrdiff_t(width) * 4;
+    out->offset = 0;
+    return true;
+  }
+}
+
+bool metalUnderlay(const MetalImage& dst, const MetalImage* under, const MetalImage* input,
+                   int inputX, int inputY, const RectI& window, void* queue) {
+  const bool haveUnder = under && under->valid();
+  const bool haveInput = input && input->valid();
+  if (!haveUnder && !haveInput) return true;
+  if (!dst.valid() || !queue) return false;
+  const RectI win = intersect(window, RectI{0, 0, dst.width, dst.height});
+  if (win.empty()) return true;
+  @autoreleasepool {
+    id<MTLCommandQueue> q = asQueue(queue);
+    std::shared_ptr<Pipelines> p = pipelinesFor(q.device);
+    if (!p) return false;
+    id<MTLCommandBuffer> cmd = [q commandBuffer];
+    id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+    if (!cmd || !enc) return false;
+    UnderArgs a{};
+    a.dst = toImg(dst);
+    if (haveUnder) a.under = toImg(*under);
+    if (haveInput) a.input = toImg(*input);
+    a.x0 = win.x1;
+    a.y0 = win.y1;
+    a.w = win.width();
+    a.h = win.height();
+    a.inputX = inputX;
+    a.inputY = inputY;
+    a.haveUnder = haveUnder ? 1 : 0;
+    a.haveInput = haveInput ? 1 : 0;
+    id<MTLBuffer> dstBuf = asBuffer(dst.buffer);
+    // An absent layer still needs something bound; the kernel never reads it.
+    [enc setBuffer:dstBuf offset:0 atIndex:0];
+    [enc setBuffer:haveUnder ? asBuffer(under->buffer) : dstBuf offset:0 atIndex:1];
+    [enc setBuffer:haveInput ? asBuffer(input->buffer) : dstBuf offset:0 atIndex:2];
+    [enc setBytes:&a length:sizeof(a) atIndex:3];
+    dispatch2D(enc, p->under, win.width(), win.height());
+    [enc endEncoding];
     [cmd commit];
     return true;
   }

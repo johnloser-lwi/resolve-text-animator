@@ -10,12 +10,26 @@
 #include "ofxDrawSuite.h"
 #include "ofxsInteract.h"
 
+#if defined(__APPLE__)
+#include <CoreGraphics/CoreGraphics.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+#include "click_mode.h"
 #include "clip_time.h"
 #include "cuda_compositor.h"
 #include "curve_widget.h"
 #include "timeline_widget.h"
 #include "draw_utils.h"
 #include "edit_block.h"
+#include "text_engine.h"
 #include "warning_state.h"
 
 namespace rta {
@@ -42,6 +56,32 @@ OfxDrawSuiteV1* drawSuite() {
 // Support library's DrawArgs does not carry it. The shim below stashes it here
 // immediately before delegating, and clears it straight after.
 OfxDrawContextHandle gDrawContext = nullptr;
+
+// Whether Shift or Alt is down right now, asked of the OS. The overlay also
+// tracks them from the key events the host sends, but a host need not send
+// those -- the viewer may not have keyboard focus when the mouse goes down in
+// it -- and a modifier that silently does nothing is worse than none.
+bool osShiftHeld() {
+#if defined(__APPLE__)
+  return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) &
+          kCGEventFlagMaskShift) != 0;
+#elif defined(_WIN32)
+  return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+#else
+  return false;
+#endif
+}
+
+bool osAltHeld() {
+#if defined(__APPLE__)
+  return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) &
+          kCGEventFlagMaskAlternate) != 0;
+#elif defined(_WIN32)
+  return (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+#else
+  return false;
+#endif
+}
 
 double getD(OFX::ImageEffect* e, const char* name, double t) {
   return e->fetchDoubleParam(name)->getValueAtTime(t);
@@ -79,11 +119,10 @@ class CurveInteract : public OFX::OverlayInteract {
       addParamToSlaveTo(_effect->fetchStringParam("referenceText"));
       // The order picker draws from these, so a click has to repaint the numbers
       // it just changed.
-      addParamToSlaveTo(_effect->fetchBooleanParam("orderPick"));
+      // (Viewer Clicks itself is a raw button row the Support library cannot
+      // fetch; the plugin asks for a redraw when it changes.)
       addParamToSlaveTo(_effect->fetchStringParam("manualOrder"));
-      addParamToSlaveTo(_effect->fetchBooleanParam("linkMode"));
       addParamToSlaveTo(_effect->fetchStringParam("linkGroups"));
-      addParamToSlaveTo(_effect->fetchBooleanParam("sequencePick"));
       addParamToSlaveTo(_effect->fetchStringParam("sequence"));
       // The timeline draws from these; a drag on it writes them and has to see
       // the bar move.
@@ -94,6 +133,9 @@ class CurveInteract : public OFX::OverlayInteract {
       addParamToSlaveTo(_effect->fetchDoubleParam("stagger"));
       addParamToSlaveTo(_effect->fetchBooleanParam("enableOut"));
       addParamToSlaveTo(_effect->fetchDoubleParam("italicSlant"));
+      // The Text tab's selection is drawn from these.
+      addParamToSlaveTo(_effect->fetchBooleanParam("textEnable"));
+      addParamToSlaveTo(_effect->fetchStringParam("charSelection"));
     } catch (...) {
     }
   }
@@ -108,6 +150,7 @@ class CurveInteract : public OFX::OverlayInteract {
     drawMemory(c);
     drawSlant(c);
     drawUnits(c);
+    drawCharSelection(c);
     drawLinks(c);
     drawSequencer(c);
     drawOrderPicker(c);
@@ -360,14 +403,7 @@ class CurveInteract : public OFX::OverlayInteract {
   // builds the set; the string it writes is readable in the Inspector and the
   // same one the renderer reads.
 
-  bool linking(double time) const {
-    try {
-      return _effect->fetchBooleanParam("showDiagnostics")->getValueAtTime(time) &&
-             _effect->fetchBooleanParam("linkMode")->getValueAtTime(time);
-    } catch (...) {
-      return false;
-    }
-  }
+  bool linking(double /*time*/) const { return readClickMode(_effect) == kClickLink; }
 
   // Groups of one are kept here, unlike in the renderer's parser: a group that
   // has had its first click and not its second is a real state to draw.
@@ -597,13 +633,7 @@ class CurveInteract : public OFX::OverlayInteract {
   // here is an element's place in the REVEAL, not the character index Show
   // Detection paints, and two sets of numbers on every element would be noise.
 
-  bool sequencing(double time) const {
-    try {
-      return _effect->fetchBooleanParam("sequencePick")->getValueAtTime(time);
-    } catch (...) {
-      return false;
-    }
-  }
+  bool sequencing(double /*time*/) const { return readClickMode(_effect) == kClickSequence; }
 
   std::vector<SequenceCue> sequenceList(const OverlayContext& c) const {
     try {
@@ -749,6 +779,166 @@ class CurveInteract : public OFX::OverlayInteract {
     }
   }
 
+  // --- selecting the Text tab's characters ---------------------------------
+  //
+  // Text+'s way of styling part of a title: select characters on the picture,
+  // then change them in the Inspector. A click selects one character; a box
+  // dragged over the text selects every character it touches; Shift adds to the
+  // selection (and Shift-click on a selected character takes it out). The
+  // selection is a string of character numbers, Selected Characters, so it can
+  // be typed, need not be one run, and is saved with the project.
+  //
+  // Nothing is written until the button comes up -- the box is drawn live and
+  // the characters it would take are lit -- so a drag is one undo step.
+
+  bool charPicking(double time) const {
+    try {
+      return readClickMode(_effect) == kClickSelect &&
+             _effect->fetchBooleanParam("textEnable")->getValueAtTime(time);
+    } catch (...) {
+      return false;
+    }
+  }
+
+  std::vector<int> charSelection() const {
+    try {
+      std::string s;
+      _effect->fetchStringParam("charSelection")->getValue(s);
+      return parseCharSelection(s);
+    } catch (...) {
+      return {};
+    }
+  }
+
+  OfxRectD charRect(const OverlayContext& c, const AnalysisState& a, const TextCharBox& b) const {
+    const double w = c.rod.x2 - c.rod.x1, h = c.rod.y2 - c.rod.y1;
+    return OfxRectD{c.rod.x1 + double(b.x1) / a.width * w, c.rod.y2 - double(b.y2) / a.height * h,
+                    c.rod.x1 + double(b.x2) / a.width * w, c.rod.y2 - double(b.y1) / a.height * h};
+  }
+
+  // The character under the point, or -1. With boxes that overlap -- a big
+  // letter's shadow over its neighbour -- the smallest wins, as for units.
+  int charAt(const OverlayContext& c, const AnalysisState& a, const OfxPointD& p) const {
+    if (!a.textOn || a.width <= 0 || a.height <= 0) return -1;
+    int best = -1;
+    double bestArea = 0.0;
+    for (const TextCharBox& b : a.textChars) {
+      const OfxRectD r = charRect(c, a, b);
+      if (!Contains(r, p)) continue;
+      const double area = (r.x2 - r.x1) * (r.y2 - r.y1);
+      if (best < 0 || area < bestArea) {
+        best = b.index;
+        bestArea = area;
+      }
+    }
+    return best;
+  }
+
+  OfxRectD charBox() const {
+    return OfxRectD{std::min(_charBoxA.x, _charBoxB.x), std::min(_charBoxA.y, _charBoxB.y),
+                    std::max(_charBoxA.x, _charBoxB.x), std::max(_charBoxA.y, _charBoxB.y)};
+  }
+
+  // Moved far enough to be a box rather than a click: a few screen pixels.
+  bool charBoxIsDrag(const OverlayContext& c) const {
+    return std::fabs(_charBoxB.x - _charBoxA.x) >= c.sx(4.0) ||
+           std::fabs(_charBoxB.y - _charBoxA.y) >= c.sy(4.0);
+  }
+
+  // What the selection would be if the button came up now.
+  std::vector<int> pendingSelection(const OverlayContext& c, const AnalysisState& a) const {
+    std::vector<int> sel = _charShift ? _charBase : std::vector<int>();
+    if (charBoxIsDrag(c)) {
+      const OfxRectD box = charBox();
+      for (const TextCharBox& b : a.textChars) {
+        const OfxRectD r = charRect(c, a, b);
+        const bool touches = r.x1 <= box.x2 && r.x2 >= box.x1 && r.y1 <= box.y2 && r.y2 >= box.y1;
+        if (touches) sel.push_back(b.index);
+      }
+    } else if (_charHit >= 0) {
+      const auto it = std::find(sel.begin(), sel.end(), _charHit);
+      if (_charShift && it != sel.end())
+        sel.erase(it);  // Shift-click on a selected character takes it out
+      else
+        sel.push_back(_charHit);
+    }
+    // A plain click on nothing selects nothing; with Shift it leaves the
+    // selection as it was.
+    std::sort(sel.begin(), sel.end());
+    sel.erase(std::unique(sel.begin(), sel.end()), sel.end());
+    return sel;
+  }
+
+  void drawCharSelection(const OverlayContext& c) {
+    const AnalysisState a = analysisState(_effect);
+    if (!a.textOn || a.textChars.empty() || a.width <= 0 || a.height <= 0) return;
+    const bool picking = charPicking(c.time);
+    bool showing = picking;
+    try {
+      showing = showing || _effect->fetchBooleanParam("showDiagnostics")->getValueAtTime(c.time);
+    } catch (...) {
+    }
+    if (!showing) return;
+    const std::vector<int> sel = _charSelecting ? pendingSelection(c, a) : charSelection();
+    for (const TextCharBox& b : a.textChars) {
+      const OfxRectD r = charRect(c, a, b);
+      if (std::binary_search(sel.begin(), sel.end(), b.index)) {
+        SetColour(c, Colour{0.25f, 0.6f, 1.0f, 0.3f});
+        FillRect(c, r.x1, r.y1, r.x2, r.y2);
+        SetColour(c, Colour{0.35f, 0.7f, 1.0f, 1.0f});
+        StrokeRect(c, r.x1, r.y1, r.x2, r.y2);
+      } else if (picking) {
+        // Faint, so it is clear what can be clicked without hiding the text.
+        SetColour(c, Colour{1.0f, 1.0f, 1.0f, 0.25f});
+        StrokeRect(c, r.x1, r.y1, r.x2, r.y2);
+      }
+    }
+    if (_charSelecting && charBoxIsDrag(c)) {
+      const OfxRectD box = charBox();
+      SetColour(c, Colour{0.35f, 0.7f, 1.0f, 0.12f});
+      FillRect(c, box.x1, box.y1, box.x2, box.y2);
+      SetColour(c, Colour{0.6f, 0.85f, 1.0f, 0.9f});
+      SetLineWidth(c, 1.0f);
+      StrokeRect(c, box.x1, box.y1, box.x2, box.y2);
+    }
+  }
+
+  // Claims every click while selecting, on a character or not: a click on
+  // empty space clears the selection, and a box may start anywhere.
+  bool charDown(const OverlayContext& c, const OfxPointD& p) {
+    const AnalysisState a = analysisState(_effect);
+    if (!a.textOn) return false;
+    _charSelecting = true;
+    _charShift = shiftHeld();
+    _charBase = charSelection();
+    _charHit = charAt(c, a, p);
+    _charBoxA = _charBoxB = p;
+    return true;
+  }
+
+  bool charMotion(const OfxPointD& p) {
+    _charBoxB = p;
+    return true;
+  }
+
+  void charUp(const OverlayContext& c, const OfxPointD& p) {
+    if (!_charSelecting) return;
+    _charBoxB = p;
+    const AnalysisState a = analysisState(_effect);
+    const std::vector<int> sel = pendingSelection(c, a);
+    _charSelecting = false;
+    if (sel == _charBase) return;
+    try {
+      beginEdit(c.effect, "Select characters");
+      c.effect->fetchStringParam("charSelection")->setValue(formatCharSelection(sel));
+      endEdit(c.effect);
+    } catch (...) {
+    }
+  }
+
+  // A drag cut short (focus lost) leaves the selection as it was.
+  void charAbandon() { _charSelecting = false; }
+
   // --- picking the reveal order off the picture ----------------------------
   //
   // Typing "18, 0" means reading numbers off the viewer, holding them, and
@@ -756,14 +946,7 @@ class CurveInteract : public OFX::OverlayInteract {
   // is the same statement without the transcription, and it is self-checking:
   // the number that appears is the position it will actually reveal in.
 
-  bool orderPicking(double time) const {
-    try {
-      return _effect->fetchBooleanParam("showDiagnostics")->getValueAtTime(time) &&
-             _effect->fetchBooleanParam("orderPick")->getValueAtTime(time);
-    } catch (...) {
-      return false;
-    }
-  }
+  bool orderPicking(double /*time*/) const { return readClickMode(_effect) == kClickOrder; }
 
   std::vector<int> orderList(const OverlayContext& c) const {
     try {
@@ -1024,9 +1207,12 @@ class CurveInteract : public OFX::OverlayInteract {
     return true;
   }
 
+  // Merging and splitting by hand has no mode of its own: it is what a click
+  // does with Viewer Clicks off and the units on show.
   bool groupingMode(double time) {
     try {
-      return _effect->fetchBooleanParam("showDiagnostics")->getValueAtTime(time);
+      return readClickMode(_effect) == kClickOff &&
+             _effect->fetchBooleanParam("showDiagnostics")->getValueAtTime(time);
     } catch (...) {
       return false;
     }
@@ -1038,10 +1224,14 @@ class CurveInteract : public OFX::OverlayInteract {
     // The timeline is a panel, so it takes any click inside it before the
     // picture's own modes get a look.
     if (showTimeline(args.time)) {
-      c.shiftHeld = _shiftDown;
+      c.shiftHeld = shiftHeld();
       _timeline.layout(c);
       if (_timeline.penDown(c, args.penPosition)) return true;
     }
+
+    // Selecting characters to style comes first: with it on, a click on the
+    // text means "this character", whatever else is switched on.
+    if (charPicking(args.time) && charDown(c, args.penPosition)) return true;
 
     // Linking, then order picking, then grouping. All three claim a click on a
     // unit, and the one switched on is the one that gets it -- merging two
@@ -1054,7 +1244,7 @@ class CurveInteract : public OFX::OverlayInteract {
       if (pickOrder(c, args.penPosition)) return true;
     } else if (groupingMode(args.time)) {
       // Alt is not carried on PenArgs, so it is tracked from key events.
-      if (editGrouping(c, args.penPosition, _altDown, /*down*/ true)) return true;
+      if (editGrouping(c, args.penPosition, altHeld(), /*down*/ true)) return true;
     }
     if (!showCurve(args.time)) return false;
     _curve.layout(c);
@@ -1074,11 +1264,12 @@ class CurveInteract : public OFX::OverlayInteract {
   }
 
   bool penMotion(const OFX::PenArgs& args) override {
+    if (_charSelecting) return charMotion(args.penPosition);
     if (_marquee) return linkMotion(args.penPosition);
     if (_timeline.dragging()) {
       OverlayContext c;
       if (!build(c, args.time, args.pixelScale, nullptr)) return false;
-      c.shiftHeld = _shiftDown;
+      c.shiftHeld = shiftHeld();
       _timeline.layout(c);
       return _timeline.penMotion(c, args.penPosition);
     }
@@ -1092,10 +1283,14 @@ class CurveInteract : public OFX::OverlayInteract {
   bool penUp(const OFX::PenArgs& args) override {
     OverlayContext c;
     if (!build(c, args.time, args.pixelScale, nullptr)) return false;
+    if (_charSelecting) {
+      charUp(c, args.penPosition);
+      return true;
+    }
     if (_timeline.dragging()) return _timeline.penUp(c, args.penPosition);
     if (_marquee) return linkUp(c, args.penPosition);
     if (_dragUnit >= 0 && groupingMode(args.time)) {
-      if (editGrouping(c, args.penPosition, _altDown, /*down*/ false)) return true;
+      if (editGrouping(c, args.penPosition, altHeld(), /*down*/ false)) return true;
     }
     return _curve.penUp(c, args.penPosition);
   }
@@ -1105,6 +1300,7 @@ class CurveInteract : public OFX::OverlayInteract {
     // never delivers its mouse-up. Without this the edit block it opened stays
     // open for the rest of the session and the host's parameter state is left
     // inconsistent.
+    charAbandon();
     if (!_curve.dragging() && !_timeline.dragging()) return;
     OverlayContext c;
     if (build(c, args.time, args.pixelScale, nullptr)) {
@@ -1168,6 +1364,14 @@ class CurveInteract : public OFX::OverlayInteract {
   int _dragUnit = -1;   // unit a merge drag started on
   bool _altDown = false;
   bool _shiftDown = false;
+  bool shiftHeld() const { return _shiftDown || osShiftHeld(); }
+  bool altHeld() const { return _altDown || osAltHeld(); }
+  // A character selection in progress, between pen down and up.
+  bool _charSelecting = false;
+  bool _charShift = false;        // Shift was held at pen down: add to the selection
+  std::vector<int> _charBase;     // the selection at pen down
+  int _charHit = -1;              // the character pen down landed on, or -1
+  OfxPointD _charBoxA{0.0, 0.0}, _charBoxB{0.0, 0.0};
 };
 
 // Wraps the Support library's interact entry so the draw context, which only
