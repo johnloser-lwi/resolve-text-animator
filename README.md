@@ -239,6 +239,27 @@ from one list of pages and controls: to publish another control, add its name
 there and run the script. `install.sh` and `install.ps1` copy it into the user's
 Fusion Titles folder.
 
+### Styling a title by description (Claude skill)
+
+`skills/text-animator-title/` is a Claude Code skill: describe the look and the
+animation you want ("gold Futura Bold with a soft shadow, words rising from
+below, the word FREE red") and Claude sets the Text Animator Title's
+parameters through Resolve's scripting, renders frames to check them, and
+fixes what is off -- while you stay on the Edit page. It works on the selected
+titles, or the one under the playhead, and each request is one undo step.
+`reference.md` beside it lists every parameter with its range and some recipes.
+
+Install it by linking the folder into Claude's skills:
+
+```bash
+mkdir -p ~/.claude/skills
+ln -s "$PWD/skills/text-animator-title" ~/.claude/skills/text-animator-title
+```
+
+It needs the DaVinci Resolve MCP server connected. The Edit page's Open FX
+version of the effect cannot be reached by scripting; the title and Fusion
+comps can.
+
 ### In and out animations
 
 **In Animation** and **Out Animation** toggle independently. With both off the
@@ -468,6 +489,7 @@ Tune detection here, not in Resolve — the loop is seconds instead of a relaunc
 | `src/text_engine.*` | the Text tab: fonts, layout, drawing, character styling, exact segmentation |
 | `tools/texttest.cpp` | the Text tab's engine outside Resolve |
 | `fusion/` | the Text Animator Title, a Fusion title (a group); `tools/make_title_macro.py` writes it |
+| `skills/` | the Claude skill that styles and animates a title from a description |
 | `src/button_row.h` | Resolve's undocumented button row, used for the Inspector tabs (from Multi Transform) |
 | `packaging/tab-faces/` | the tab buttons' face images, copied into the bundle; `scripts/make-tab-faces.py` draws them |
 | `src/interact/` | viewer overlay: draw-suite wrappers and the curve editor |
