@@ -5,7 +5,7 @@
 //   texttest out.png [options]                draw text over a checkerboard
 //     --text "Hello\nWorld"   (\n is a line break)
 //     --font "Helvetica Neue" --style Bold --size 0.12 --color r,g,b,a
-//     --tracking 0.05 --linespacing 1.2 --center 0.5,0.5
+//     --tracking 0.05 --linespacing 1.2 --paraspacing 0.5 --center 0.5,0.5
 //     --anchor l|c|r --vanchor t|m|b --justify l|c|r --wrap 0.4
 //     --outline 0.05 --outlinecolor 0,0,0,1
 //     --shadow 0.04,-0.04 --shadowsoft 0.05 --shadowcolor 0,0,0,0.6
@@ -259,6 +259,7 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(a, "--color")) s.color = parseColor(next());
     else if (!std::strcmp(a, "--tracking")) s.tracking = float(std::atof(next()));
     else if (!std::strcmp(a, "--linespacing")) s.lineSpacing = float(std::atof(next()));
+    else if (!std::strcmp(a, "--paraspacing")) s.paragraphSpacing = float(std::atof(next()));
     else if (!std::strcmp(a, "--center")) std::sscanf(next(), "%f,%f", &s.centerX, &s.centerY);
     else if (!std::strcmp(a, "--anchor")) s.anchorH = parseH(next());
     else if (!std::strcmp(a, "--vanchor")) s.anchorV = parseV(next());

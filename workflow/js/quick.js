@@ -8,6 +8,9 @@
 //             no movement), Fade / Scale / Blur, Distance, Speed, Easing
 //   Out       Off / Reverse (back the way it came) / Continue (on through) /
 //             Own (its own pad, toggles and easing)
+//   Sequence  Next cues the next element to start at the playhead (the
+//             panel's or Resolve's, whichever moved last); Back takes the
+//             last cue off, Clear all of them. Writes the Sequence control.
 /* global App, $, TA_EASING, Inspector, Stage */
 (function (root) {
     const E = TA_EASING;
@@ -142,6 +145,56 @@
         return v;
     }
 
+    // ------------------------------------------------------------ sequence
+    // The plugin's Sequence control: "frame:element" cues, frames in clip
+    // frames, elements counted from 1 in reveal order. Read with the plugin's
+    // own rule (src/animator.cpp, validSequence): sorted by frame, and a later
+    // cue must name a later element; the rest is ignored there, so here too.
+    const Seq = {
+        parse(s) {
+            const raw = [];
+            for (const piece of String(s || '').split(/[,;\n]/)) {
+                const m = /(-?[\d.]+)\D+?(\d+)/.exec(piece);
+                if (m && isFinite(+m[1])) raw.push({ frame: +m[1], index: parseInt(m[2], 10) });
+            }
+            raw.sort((a, b) => a.frame - b.frame);
+            const kept = [];
+            for (const c of raw) {
+                const last = kept[kept.length - 1];
+                if (c.index >= 1 && (!last || (c.frame > last.frame && c.index > last.index))) kept.push(c);
+            }
+            return kept;
+        },
+        format(cues) { return cues.map((c) => Math.round(c.frame * 1000) / 1000 + ':' + c.index).join(', '); },
+        // How many elements the title reveals, when that can be told from its
+        // text: links, merges and splits change it, and so does reading the
+        // input's pixels instead of the Text tab. Null when it can't.
+        count(v) {
+            if (!v.textEnable || v.linkGroups || v.mergeAt || v.splitBefore) return null;
+            const t = String(v.textString || '');
+            const mode = v.groupMode ?? 1;
+            if (mode === 0) return t.replace(/\s/g, '').length;
+            if (mode === 1) return t.split(/\s+/).filter(Boolean).length;
+            if (mode === 2) return t.split('\n').filter((x) => x.trim()).length;
+            return 1;
+        },
+        // What Next would do to layer l at timeline frame f: { cues, value } or
+        // { why } when it can't.
+        next(l, f) {
+            const v = l.values;
+            if (f < l.start || f >= l.end) return { why: 'the playhead is outside it' };
+            const cf = f - l.start;
+            const cues = this.parse(v.sequence);
+            const last = cues[cues.length - 1];
+            const index = last ? last.index + 1 : 1;
+            const n = this.count(v);
+            if (n !== null && index > n) return { why: 'all ' + n + ' elements are cued' };
+            if (last && cf <= last.frame) return { why: 'element ' + index + ' has to start after element ' + last.index + ' (move the playhead past ' + App.tc(l.start + last.frame) + ')' };
+            const cue = { frame: cf, index };
+            return { cue, n, value: this.format(cues.concat([cue])) };
+        },
+    };
+
     const Quick = {
         stage: 'in',
 
@@ -151,6 +204,7 @@
             App.on('selection', () => this.update());
             App.on('values', () => this.update());
             App.on('layers', () => this.update());
+            App.on('frame', () => this.updateSeq());
             $('toFrame').addEventListener('change', () => this.update());
         },
 
@@ -226,8 +280,88 @@
 
             this.sections = {};
             for (const stage of ['in', 'out']) this.sections[stage] = this.stageSection(stage, h);
-            b.append(this.sections.in.el, this.sections.out.el);
+            b.append(this.sections.in.el, this.sections.out.el, this.seqSection(h));
             this.update();
+        },
+
+        // Sequence: Next, Next, Next -- each a cue at the playhead.
+        seqSection(h) {
+            const el = h('div', 'qsec');
+            el.appendChild(h('div', 'qhead', 'Sequence'));
+            const btns = h('div', 'qseqbtns');
+            const mk = (label, cls, title, fn) => { const x = h('button', cls, label); x.title = title; x.onclick = fn; btns.appendChild(x); return x; };
+            this.seqNextBtn = mk('Next', 'qseqnext', 'Cue the next element to start at the playhead (N)', () => this.seqNext());
+            this.seqBackBtn = mk('Back', null, 'Take the last cue off (Shift+N)', () => this.seqBack());
+            this.seqClearBtn = mk('Clear', null, 'Take every cue off: the reveal runs as set again', () => this.seqClear());
+            el.appendChild(btns);
+            this.seqInfo = h('div', 'qseqinfo dim');
+            this.seqList = h('div', 'qseqlist');
+            el.append(this.seqInfo, this.seqList);
+            return el;
+        },
+
+        // The frame Next uses: the panel's playhead, or Resolve's when that is
+        // the one that moved last.
+        seqFrame() { return App.headSource === 'resolve' && App.resolveFrame !== null ? App.resolveFrame : App.frame; },
+
+        async seqNext() {
+            const s = this.sel();
+            if (!s.length) return;
+            try { await App.refreshResolveFrame(); } catch { /* the last one read */ }
+            const f = this.seqFrame();
+            const perKey = {}, skipped = [];
+            let cued = null;
+            for (const l of s) {
+                const r = Seq.next(l, f);
+                if (r.why) skipped.push((s.length > 1 ? App.label(l) + ': ' : '') + r.why);
+                else { perKey[l.key] = { sequence: r.value }; cued = cued || r.cue; }
+            }
+            if (Object.keys(perKey).length) {
+                await App.edit(null, { perKey, label: 'Quick: sequence next' });
+                App.status('Element ' + cued.index + ' starts at ' + App.tc(f) + (skipped.length ? ' · not on ' + skipped.join('; ') : ''), !!skipped.length);
+            } else {
+                App.status('Nothing cued: ' + skipped.join('; '), true);
+            }
+        },
+
+        seqBack() {
+            const perKey = {};
+            for (const l of this.sel()) {
+                const cues = Seq.parse(l.values.sequence);
+                if (cues.length || l.values.sequence) perKey[l.key] = { sequence: Seq.format(cues.slice(0, -1)) };
+            }
+            if (Object.keys(perKey).length) App.edit(null, { perKey, label: 'Quick: sequence back' });
+        },
+
+        seqClear() {
+            if (this.sel().some((l) => l.values.sequence)) this.set({ sequence: '' }, 'clear sequence');
+        },
+
+        updateSeq() {
+            if (!this.seqInfo) return;
+            const s = this.sel();
+            const l = s[0];
+            this.seqList.innerHTML = '';
+            if (!l) { this.seqInfo.textContent = ''; return; }
+            const cues = Seq.parse(l.values.sequence);
+            const f = this.seqFrame();
+            const r = Seq.next(l, f);
+            const which = App.headSource === 'resolve' ? "Resolve's playhead" : 'the playhead';
+            this.seqInfo.textContent = (r.why
+                ? 'Next: ' + r.why
+                : 'Next: element ' + r.cue.index + (r.n ? ' of ' + r.n : '') + ' at ' + App.tc(f) + ' (' + which + ')')
+                + (s.length > 1 ? ' · on ' + s.length + ' layers, each its own' : '');
+            this.seqInfo.classList.toggle('qseqwhy', !!r.why);
+            this.seqNextBtn.disabled = s.every((x) => Seq.next(x, f).why);
+            this.seqBackBtn.disabled = this.seqClearBtn.disabled = !s.some((x) => x.values.sequence);
+            for (const c of cues) {
+                const chip = document.createElement('button');
+                chip.className = 'qseqchip';
+                chip.textContent = c.index + ' · ' + c.frame + 'f';
+                chip.title = 'Element ' + c.index + ' starts at ' + App.tc(l.start + c.frame) + ' (clip frame ' + c.frame + '). Click to put the playhead there.';
+                chip.onclick = () => App.setFrame(l.start + c.frame);
+                this.seqList.appendChild(chip);
+            }
         },
 
         stageSection(stage, h) {
@@ -337,6 +471,7 @@
             const toFrame = s.length === 1 || $('toFrame').checked;
             for (const [id, x] of this.relBtns) { x.classList.toggle('on', (id === 'frame') === toFrame); x.disabled = s.length === 1; }
             for (const [how, x] of this.alignBtns) x.disabled = (how === 'dh' || how === 'dv') && s.length < 3;
+            this.updateSeq();
             if (!v) return;
             const mixed = (names) => s.some((l) => names.some((n) => JSON.stringify(l.values[n]) !== JSON.stringify(v[n])));
             for (const stage of ['in', 'out']) {
@@ -456,5 +591,6 @@
     };
 
     root.Quick = Quick;
+    root.TA_SEQ = Seq;
     root.Side = Side;
 })(this);

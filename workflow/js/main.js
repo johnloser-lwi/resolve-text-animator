@@ -267,6 +267,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         else if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) App.redo(); else App.undo(); }
         else if ((e.key === 'z' || e.key === 'Z') && !e.metaKey && !e.ctrlKey && !e.altKey) Timebar.fit();
         else if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !e.altKey) { if (!e.repeat) Timebar.skim(true); }
+        else if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !e.altKey) { if (e.shiftKey) Quick.seqBack(); else Quick.seqNext(); }
         else if (e.key === 'Escape') App.select([]);
         else if (e.key === 'Enter' && App.selected.size === 1) { e.preventDefault(); Stage.editText(App.selectedLayers()[0]); }
     });

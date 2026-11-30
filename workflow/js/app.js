@@ -64,6 +64,7 @@ const App = {
         const hi = (free ? Math.max(this.info.end, this.rangeEnd()) : this.rangeEnd()) - 1;
         f = Math.round(f);
         if (this.layers.length) f = Math.max(lo, Math.min(hi, f));
+        this.headSource = 'panel';
         if (f === this.frame) return;
         this.frame = f;
         if (!quiet) this.emit('frame');
@@ -94,6 +95,8 @@ const App = {
 
     // Resolve's own playhead, shown on the timing bar.
     resolveFrame: null,
+    // Which playhead moved last, 'panel' or 'resolve'.
+    headSource: 'panel',
 
     // The layout reference: { frame, data } from Resolve, kept per timeline
     // (in this panel's local storage) so it is there next time.
@@ -123,7 +126,12 @@ const App = {
     },
     async refreshResolveFrame() {
         const f = await this.call('playheadFrame');
-        if (f !== this.resolveFrame) { this.resolveFrame = f; this.emit('frame'); }
+        if (f !== this.resolveFrame) {
+            // Moved in Resolve since it was last read: Quick's Next follows it.
+            if (this.resolveFrame !== null) this.headSource = 'resolve';
+            this.resolveFrame = f;
+            this.emit('frame');
+        }
     },
 
     // Loads layers. mode 'selection' | 'playhead' | 'uids'.
@@ -402,7 +410,13 @@ App.spans = function (l) {
     const v = l.values;
     const n = this.units(l, false);
     const inS = l.start + (v.startTime || 0);
-    const inE = inS + (v.duration || 0) + (v.stagger || 0) * (n - 1);
+    let inE = inS + (v.duration || 0) + (v.stagger || 0) * (n - 1);
+    // Cues hold the reveal back: it ends after the last cued element's run.
+    if (v.sequence && typeof TA_SEQ !== 'undefined') {   // eslint-disable-line no-undef
+        const cues = TA_SEQ.parse(v.sequence);   // eslint-disable-line no-undef
+        const last = cues[cues.length - 1];
+        if (last && last.index <= n) inE = Math.max(inE, l.start + last.frame + (v.duration || 0) + (v.stagger || 0) * (n - last.index));
+    }
     let out = null;
     if (v.enableOut) {
         const m = this.units(l, true);

@@ -4,7 +4,7 @@
 (function () {
     const W = 1920, H = 1080;
     const base = { textFont: 0, textStyle: 0, fontFamily: 'Helvetica Neue', fontStyle: 'Bold', textColorRed: 1, textColorGreen: 1, textColorBlue: 1, textColorAlpha: 1,
-        textTracking: 0, textLineSpacing: 1, textAnchorH: 1, textAnchorV: 1, textJustify: 1, textWrap: 0, textStyles: '', enableIn: 1, groupMode: 1, animation: 1,
+        textEnable: 1, sequence: "", textTracking: 0, textLineSpacing: 1, textParagraphSpacing: 0, textAnchorH: 1, textAnchorV: 1, textJustify: 1, textWrap: 0, textStyles: '', enableIn: 1, groupMode: 1, animation: 1,
         startTime: 0, duration: 12, stagger: 2, easing: 2, springBounce: 0.25, easeX1: 0.25, easeY1: 0.1, easeX2: 0.25, easeY2: 1, enableOut: 0, linkOut: 1 };
     const store = [
         { key: 'a#TA', uid: 'a', tool: 'TA', name: 'Title', track: 2, start: 0, end: 120, leftOffset: 0, values: Object.assign({}, base, { textString: 'BIG HEADLINE', textSize: 0.14, textCenter: [0.5, 0.62] }) },

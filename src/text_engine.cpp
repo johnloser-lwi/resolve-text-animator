@@ -844,6 +844,7 @@ uint64_t TextSettings::hash() const {
   fnvv(h, color);
   fnvv(h, tracking);
   fnvv(h, lineSpacing);
+  fnvv(h, paragraphSpacing);
   fnvv(h, centerX);
   fnvv(h, centerY);
   fnvv(h, anchorH);
@@ -1547,6 +1548,10 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
       y = li[l].asc;
     else
       y += s.lineSpacing * (li[l - 1].desc + li[l - 1].gap + li[l].asc);
+    // Paragraph Spacing: before each paragraph that has something on it, past
+    // the first. Never so negative that lines run backwards.
+    if (l > 0 && li[l].firstRow && li[l].ink && s.paragraphSpacing != 0.0f)
+      y = std::max(y + s.paragraphSpacing * baseEm, li[l - 1].baseline);
     li[l].baseline = y;
   }
   const float blockH = li.empty() ? 0.0f : li.back().baseline + li.back().desc;

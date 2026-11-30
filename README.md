@@ -173,7 +173,7 @@ on-screen controls on the Edit page.
 
 | Tab | Groups and controls |
 |---|---|
-| **Text** | **Text**: Use This Text, Input (Replace / Text Over Input), Text, Font, Style, Size, Color, Tracking, Line Spacing · **Layout**: Center, Horizontal and Vertical Anchor, Justify, Wrap Width · **Bullets**: on/off, Bullet (12 shapes, 9 numbering styles, Custom Text, Image), Custom Text, Image, Start Number, Size, Own Color and Color, Gap, Indent, Offset, Skip First Line · **Outline**: on/off, colour, thickness · **Shadow**: on/off, colour, offset, softness · **Background**: on/off, colour, padding, corner radius, a box per line or one round all · **Character Styling**: Selected Characters, Select All / None, and the selection's Font, Style, Size, Color, Tracking and Baseline Shift; Clear Selected / All Styling. Off, only the switch shows |
+| **Text** | **Text**: Use This Text, Input (Replace / Text Over Input), Text, Font, Style, Size, Color, Tracking, Line Spacing, Paragraph Spacing · **Layout**: Center, Horizontal and Vertical Anchor, Justify, Wrap Width · **Bullets**: on/off, Bullet (12 shapes, 9 numbering styles, Custom Text, Image), Custom Text, Image, Start Number, Size, Own Color and Color, Gap, Indent, Offset, Skip First Line · **Outline**: on/off, colour, thickness · **Shadow**: on/off, colour, offset, softness · **Background**: on/off, colour, padding, corner radius, a box per line or one round all · **Character Styling**: Selected Characters, Select All / None, and the selection's Font, Style, Size, Color, Tracking and Baseline Shift; Clear Selected / All Styling. Off, only the switch shows |
 | **In** | **Setup**: In Animation, Animate By (Character / Word / Line / Object), Animation (Fade, Slide + Fade), Fade (off: each unit pops on fully opaque, still moving as set) · **Timing**: Set Start to Playhead, Start / Duration / Stagger (**frames**, from the clip's first frame; fractional stagger allowed), Stagger by Length · **Motion**: Distance Units (% of Frame Height, % of Text Height, Pixels), Slide Distance / Angle (90° rises from below), Start Scale / Rotation / Blur · **Easing**: Easing (Linear, Smoothstep, Cubic Out, Back Out, Custom, Spring), Bounce (Spring only), Show Curve Editor, Curve X1–Y2 |
 | **Out** | **Setup**: Out Animation, Link to In, Mirror, Out Animate By, Out Animation Type, Out Fade · **Timing**: Set End to Playhead, End Offset (frames before the clip end at which it finishes), Clip Length Override, Out Duration / Stagger · **Motion**: Out Slide Distance / Angle, Out End Scale / Rotation / Blur, Out Easing, Out Bounce. All but the first three apply only with Link to In off |
 | **Order** | **Order**: Order (Forward, Reverse, Center Out, Random, Manual), Line Order, Random Seed, Manual Order · **Links**: Link Elements · **Sequence**: Sequence · **Reveal Range**: Start At / End At Element, One Element Per Clip, Isolate · **Out Order**: the exit's own Order, Line Order and Random Seed |
@@ -223,7 +223,9 @@ style, typing elsewhere does not.
 **Lines** are what the line breaks separate. A line that wraps onto several
 rows is still one line: one unit when Animate By is Line, one step in Line
 Order. (Tracking and Line Spacing offsets on the Spacing tab still move the
-rows you see.)
+rows you see.) **Paragraph Spacing** adds space between lines only where a
+line break starts one, in text sizes: wrapped rows stay at Line Spacing. A
+blank line keeps its own height and adds no second gap.
 
 **Bullets** put a mark before every line. Wrapped rows line up with the text,
 not the bullet: left-justified, every bulleted line's text starts at the same
@@ -594,6 +596,16 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
     direction (the centre: no movement), Scale and Blur, Distance, Speed and
     four easings, with Curve… opening the full curve editor. The exit can be
     Off, Reverse (back the way it came), Continue (on through) or Own.
+  - *Sequence*: cue the reveal by hand. Put the playhead where the next
+    element should start -- on the panel's timing bar or in Resolve's
+    timeline, whichever you move last -- and press *Next* (or N): element 1,
+    then 2, then 3, each starting on its frame. *Back* (Shift+N) takes the last
+    cue off, *Clear* all of them; a chip per cue jumps the playhead to it. The
+    line under the buttons says what Next will do, or why it can't (the
+    playhead has to be past the last cue, inside the clip). With several
+    layers selected, each gets its own next element. It writes the Order
+    tab's Sequence control, so Sequence By Clicking and the text field see
+    the same cues.
   Every button sets ordinary Text Animator controls, so the Inspector shows
   what changed. Fade off makes each unit pop on fully opaque (Typewriter uses
   that).

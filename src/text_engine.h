@@ -172,6 +172,10 @@ struct TextSettings {
   TextColor color;
   float tracking = 0.0f;      // extra space after each character, em
   float lineSpacing = 1.0f;   // multiplier on the font's own line distance
+  // Extra space where a line break starts a new paragraph, em; lines that only
+  // wrapped keep Line Spacing. A blank line adds its own height but no second
+  // gap, so "A, blank, B" gets one gap plus the blank line.
+  float paragraphSpacing = 0.0f;
 
   float centerX = 0.5f, centerY = 0.5f;  // normalised, y UP (OFX convention)
   HAlign anchorH = HAlign::Center;       // which side of the block sits on the centre

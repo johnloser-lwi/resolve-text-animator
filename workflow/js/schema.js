@@ -25,6 +25,7 @@
                         { name: 'textColor', kind: 'color', label: 'Color' },
                         { name: 'textTracking', kind: 'num' },
                         { name: 'textLineSpacing', kind: 'num' },
+                        { name: 'textParagraphSpacing', kind: 'num' },
                     ],
                 },
                 {

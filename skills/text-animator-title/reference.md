@@ -25,6 +25,7 @@ refused by `SetInput` or reads back as None, the plugin changed: check there.
 | `textColor` | RGBA | 1 1 1 1 | | Fill colour. |
 | `textTracking` | double | 0 | -1 to 5, usually -0.05-0.3 | Extra space after each character, of the font size. |
 | `textLineSpacing` | double | 1 | 0.1-5 | Multiple of the font's own line distance. |
+| `textParagraphSpacing` | double | 0 | -2-10 | Extra space between lines the text breaks onto, in text sizes (0.5 = half a line). Wrapped lines keep Line Spacing; a blank line adds no second gap. |
 
 ### Layout
 

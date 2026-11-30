@@ -34,6 +34,7 @@ PAGES = [
         ("color", "textColor", "Color"),
         ("textTracking", "Tracking"),
         ("textLineSpacing", "Line Spacing"),
+        ("textParagraphSpacing", "Paragraph Spacing"),
         ("textCenter", "Center"),
         ("textAnchorH", "Horizontal Anchor"),
         ("textAnchorV", "Vertical Anchor"),

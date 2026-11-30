@@ -292,6 +292,7 @@ const LayoutEntry kLayout[] = {
     {"textColor", kSecText, "textMain"},
     {"textTracking", kSecText, "textMain"},
     {"textLineSpacing", kSecText, "textMain"},
+    {"textParagraphSpacing", kSecText, "textMain"},
     {"textLayout", kSecText, nullptr},
     {"textCenter", kSecText, "textLayout"},
     {"textAnchorH", kSecText, "textLayout"},
@@ -731,6 +732,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     _textColor = fetchRGBAParam("textColor");
     _textTracking = fetchDoubleParam("textTracking");
     _textLineSpacing = fetchDoubleParam("textLineSpacing");
+    _textParagraphSpacing = fetchDoubleParam("textParagraphSpacing");
     _textCenter = fetchDouble2DParam("textCenter");
     _textAnchorH = fetchChoiceParam("textAnchorH");
     _textAnchorV = fetchChoiceParam("textAnchorV");
@@ -1138,6 +1140,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     s.color = rta::TextColor{float(r), float(g), float(b), float(a)};
     s.tracking = float(_textTracking->getValueAtTime(t));
     s.lineSpacing = float(_textLineSpacing->getValueAtTime(t));
+    s.paragraphSpacing = float(_textParagraphSpacing->getValueAtTime(t));
     double cx = 0.5, cy = 0.5;
     _textCenter->getValueAtTime(t, cx, cy);
     s.centerX = float(cx);
@@ -1781,7 +1784,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
                    *_textBackgroundShape = nullptr, *_charFont = nullptr;
   OFX::StringParam *_textString = nullptr, *_textFontName = nullptr, *_textStyleName = nullptr,
                    *_textStyles = nullptr, *_charStyle = nullptr;
-  OFX::DoubleParam *_textSize = nullptr, *_textTracking = nullptr, *_textLineSpacing = nullptr,
+  OFX::DoubleParam *_textSize = nullptr, *_textTracking = nullptr, *_textLineSpacing = nullptr, *_textParagraphSpacing = nullptr,
                    *_textWrap = nullptr, *_textOutlineWidth = nullptr,
                    *_textShadowSoftness = nullptr, *_textBackgroundPadding = nullptr,
                    *_textBackgroundRadius = nullptr, *_charSize = nullptr,
@@ -3044,6 +3047,16 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->setRange(0.1, 5.0);
     p->setDisplayRange(0.5, 2.5);
     p->setDefault(1.0);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textParagraphSpacing");
+    p->setLabels("Paragraph Spacing", "Paragraph Spacing", "Paragraph Spacing");
+    p->setHint("Extra space where a line break starts a new line, as a fraction of the text size. "
+               "Lines that only wrapped keep Line Spacing.");
+    p->setRange(-2.0, 10.0);
+    p->setDisplayRange(0.0, 2.0);
+    p->setDefault(0.0);
     addParam(page, p);
   }
 
