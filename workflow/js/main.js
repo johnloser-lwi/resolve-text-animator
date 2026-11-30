@@ -123,13 +123,14 @@ async function changeTrack(dir) {
     const sel = App.selectedLayers();
     const uids = [...new Set(sel.map((l) => l.uid))];
     const items = uids.map((u) => sel.find((l) => l.uid === u)).sort((a, b) => dir > 0 ? b.track - a.track : a.track - b.track);
-    try {
-        for (const l of items) {
-            if (l.track + dir < 1) throw new Error('V1 is the lowest track.');
-            await App.call('move', { uid: l.uid, track: l.track + dir });
-        }
-    } catch (e) { App.status(e.message, true); }
-    await App.reload();
+    await App.clipEdit(dir > 0 ? 'Track up' : 'Track down', uids, async () => {
+        try {
+            for (const l of items) {
+                if (l.track + dir < 1) throw new Error('V1 is the lowest track.');
+                await App.call('move', { uid: l.uid, track: l.track + dir });
+            }
+        } catch (e) { App.status(e.message, true); }
+    });
 }
 
 async function del() {
@@ -243,8 +244,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('prevKey').onclick = () => { const k = keyFrames().filter((f) => f < App.frame); if (k.length) App.setFrame(k[k.length - 1]); };
     $('nextKey').onclick = () => { const k = keyFrames().find((f) => f > App.frame); if (k !== undefined) App.setFrame(k); };
     $('fromResolve').onclick = async () => { await App.refreshInfo(); App.setFrame(App.info.playhead); };
+    $('startToHead').onclick = () => Timebar.alignToFrame('start');
+    $('endToHead').onclick = () => Timebar.alignToFrame('end');
     $('toResolve').onclick = () => App.call('playhead', { frame: App.frame }).catch((e) => App.status(e.message, true));
 
+    // C held (see the keydown below): the playhead follows the pointer.
+    window.addEventListener('keyup', (e) => { if (e.key === 'c' || e.key === 'C') Timebar.skim(false); });
+    window.addEventListener('blur', () => Timebar.skim(false));
     window.addEventListener('keydown', (e) => {
         if (typing() || !$('modal').classList.contains('hidden') || Layouts.open) return;
         const step = e.shiftKey ? 10 : 1;
@@ -258,6 +264,8 @@ window.addEventListener('DOMContentLoaded', async () => {
         else if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); App.select(App.layers.map((l) => l.key)); }
         else if ((e.metaKey || e.ctrlKey) && e.key === 'd') { e.preventDefault(); duplicate(); }
         else if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) App.redo(); else App.undo(); }
+        else if ((e.key === 'z' || e.key === 'Z') && !e.metaKey && !e.ctrlKey && !e.altKey) Timebar.fit();
+        else if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !e.altKey) { if (!e.repeat) Timebar.skim(true); }
         else if (e.key === 'Escape') App.select([]);
         else if (e.key === 'Enter' && App.selected.size === 1) { e.preventDefault(); Stage.editText(App.selectedLayers()[0]); }
     });

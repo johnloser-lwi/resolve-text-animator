@@ -58,7 +58,10 @@ const App = {
     },
 
     setFrame(f, quiet) {
-        const lo = this.rangeStart(), hi = this.rangeEnd() - 1;
+        // Anywhere on the timeline, before and after the layers too.
+        const free = !!this.info;
+        const lo = free ? Math.min(this.info.start, this.rangeStart()) : this.rangeStart();
+        const hi = (free ? Math.max(this.info.end, this.rangeEnd()) : this.rangeEnd()) - 1;
         f = Math.round(f);
         if (this.layers.length) f = Math.max(lo, Math.min(hi, f));
         if (f === this.frame) return;
@@ -140,6 +143,8 @@ const App = {
             const inRange = layers.some((l) => this.info.playhead >= l.start && this.info.playhead < l.end);
             this.frame = inRange ? this.info.playhead : this.settledFrame(layers);
             this.gen++;
+            // A Manual timing bar keeps its zoom but moves to the new layers.
+            if (typeof Timebar !== 'undefined') Timebar.centerOnLayers();
             this.status(layers.length ? `${layers.length} layer${layers.length > 1 ? 's' : ''} on "${this.info.name}"` : (mode === 'selection' ? 'No Text Animator titles selected' : 'No Text Animator titles at this frame'));
             this.emit('layers');
             this.emit('selection');
@@ -236,6 +241,7 @@ const App = {
         if (!e) { this.status('Nothing to undo in the panel'); return; }
         this.future.push(e);
         if (e.kind === 'node') return this.replayNode(e, 'before', 'Undo ' + e.label);
+        if (e.kind === 'clip') return this.replayClips(e.before, 'Undo ' + e.label);
         await this.replay(e.before, 'Undo ' + e.label);
     },
 
@@ -244,7 +250,52 @@ const App = {
         if (!e) { this.status('Nothing to redo'); return; }
         this.history.push(e);
         if (e.kind === 'node') return this.replayNode(e, 'after', 'Redo ' + e.label);
+        if (e.kind === 'clip') return this.replayClips(e.after, 'Redo ' + e.label);
         await this.replay(e.after, 'Redo ' + e.label);
+    },
+
+    // Clip edits in the timeline (moves, trims, track changes): fn changes
+    // the clips `uids`; their spans before and after become one undo step.
+    async clipEdit(label, uids, fn) {
+        const spans = () => uids.map((u) => this.layers.find((l) => l.uid === u)).filter(Boolean)
+            .map((l) => ({ uid: l.uid, start: l.start, end: l.end, track: l.track }));
+        const before = spans();
+        try { await fn(); } finally { await this.reload(); }
+        const after = spans();
+        const changed = after.some((a) => { const b = before.find((x) => x.uid === a.uid); return b && (b.start !== a.start || b.end !== a.end || b.track !== a.track); });
+        if (!changed) return;
+        this.history.push({ kind: 'clip', label, before, after });
+        if (this.history.length > 200) this.history.shift();
+        this.future = [];
+    },
+
+    // Puts clips back to spans [{ uid, start, end, track }]: same length, a
+    // move; otherwise the start trimmed (end kept), then the end. Clips going
+    // left go first from the left, going right from the right, so clips on
+    // one track step out of each other's way.
+    async replayClips(spans, label) {
+        const cur = (u) => this.layers.find((l) => l.uid === u);
+        const list = spans.filter((s) => cur(s.uid));
+        list.sort((a, b) => {
+            const da = a.start - cur(a.uid).start, db = b.start - cur(b.uid).start;
+            return (da < 0 ? a.start : -a.start) - (db < 0 ? b.start : -b.start);
+        });
+        const failed = [];
+        for (const t of list) {
+            const l = cur(t.uid);
+            try {
+                if (t.end - t.start === l.end - l.start) {
+                    if (t.start !== l.start || t.track !== l.track) await this.call('move', { uid: t.uid, start: t.start, track: t.track });
+                } else {
+                    if (t.track !== l.track) await this.call('move', { uid: t.uid, track: t.track });
+                    if (t.start !== l.start) await this.call('trimStart', { uid: t.uid, start: t.start });
+                    await this.call('length', { uid: t.uid, length: t.end - t.start });
+                }
+            } catch (err) { failed.push(this.label(l) + ': ' + err.message); }
+        }
+        await this.reload();
+        if (failed.length) this.status(label + ': could not put back ' + failed.join('; '), true);
+        else this.status(label);
     },
 
     // Effect-node edits: { node, before: { key: values }, after: { key: values } }.

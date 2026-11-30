@@ -341,21 +341,28 @@ class Timeline {
     }
 
     // A new Text Animator Title over [start, start + length), on the lowest
-    // free track from `fromTrack` up. Inserted past the end of the timeline by
-    // In/Out marks (so nothing ripples), then moved into place; the user's
-    // marks and playhead are put back.
+    // free track from `fromTrack` up.
     async addTitle(start, length, fromTrack) {
         const { tl } = await this.ctx();
-        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
+        const track = await this.freeTrack(tl, fromTrack || 2, start, start + length);
+        const uid = await this.insertTitle(length);
+        await this.place(uid, track, start);
+        return uid;
+    }
+
+    // A new Text Animator Title `length` frames long, past the end of the
+    // timeline: inserted by In/Out marks (so nothing ripples); the user's marks
+    // and playhead are put back. Returns its uid.
+    async insertTitle(length) {
+        const { tl } = await this.ctx();
         const tlStart = Number(await tl.GetStartFrame());
         const tcBefore = await tl.GetCurrentTimecode();
         const marks = await tl.GetMarkInOut();
         const end = Number(await tl.GetEndFrame());
-        const track = await this.freeTrack(tl, fromTrack || 2, start, start + length);
         let item = null;
         try {
             await tl.SetMarkInOut(end - tlStart, end - tlStart + length - 1, 'all');
-            item = await tl.InsertFusionTitleIntoTimeline(schema.TITLE_NAME);
+            item = await this.withLongTitles(() => tl.InsertFusionTitleIntoTimeline(schema.TITLE_NAME));
         } finally {
             await tl.ClearMarkInOut('all');
             const mv = marks && marks.video, ma = marks && marks.audio;
@@ -364,15 +371,88 @@ class Timeline {
             if (tcBefore) await tl.SetCurrentTimecode(tcBefore);
         }
         if (!item) throw new Error('Resolve would not insert a "' + schema.TITLE_NAME + '". Is the title installed in Fusion Titles?');
-        const moved = await item.SetPosition({ trackIndex: track, startFrame: start });
-        if (!moved) {
-            await tl.DeleteClips([item], false);
-            throw new Error('Could not move the new title to V' + track + ' at ' + frameToTc(start, fps) + '.');
-        }
         const uid = await item.GetUniqueId();
         this.items.set(uid, item);
         this.tools.delete(uid);
         return uid;
+    }
+
+    // Runs fn (an insert) with Resolve's Standard Generator Duration set to an
+    // hour, then puts the user's preferences back. A title's nominal source
+    // is that duration at the moment it is inserted, and scripting can only
+    // trim a title within it (see span), so titles the panel makes can later
+    // be made longer from the panel. Done with user-preference presets: the
+    // user's current preferences are saved as one, a copy with the longer
+    // duration is loaded for the insert, and the user's are loaded back; both
+    // presets are then deleted. Should anything fail, the insert still runs
+    // with the user's own setting.
+    async withLongTitles(fn) {
+        const resolve = await this.getResolve();
+        const MINE = 'Text Animator Layout - yours', LONG = 'Text Animator Layout - long titles';
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-prefs-'));
+        const quiet = async (f) => { try { return await f(); } catch { return false; } };
+        let swapped = false;
+        try {
+            await quiet(() => resolve.DeleteUserPreferencesPreset(MINE));
+            await quiet(() => resolve.DeleteUserPreferencesPreset(LONG));
+            if (!(await resolve.SaveUserPreferencesPreset(MINE))) throw new Error('could not save the preferences');
+            const file = path.join(dir, 'prefs.xml');
+            if (!(await resolve.ExportUserPreferencesPreset(MINE, file))) throw new Error('could not export the preferences');
+            for (let t0 = Date.now(); !fs.existsSync(file) && Date.now() - t0 < 2000;) await new Promise((r) => setTimeout(r, 20));
+            const xml = fs.readFileSync(file, 'utf8');
+            if (!/<GeneratorDurationSecs>/.test(xml)) throw new Error('no generator duration in the preferences');
+            const fps = parseFps(await (await this.ctx()).tl.GetSetting('timelineFrameRate')) || 24;
+            const long = xml
+                .replace(/<Name>[^<]*<\/Name>/, '<Name>' + LONG + '</Name>')
+                .replace(/<GeneratorDurationType>[^<]*</, '<GeneratorDurationType>DURATION_IN_SECONDS<')
+                .replace(/<GeneratorDurationSecs>[^<]*</, '<GeneratorDurationSecs>3600<')
+                .replace(/<GeneratorDurationFrames>[^<]*</, '<GeneratorDurationFrames>' + Math.round(3600 * fps) + '<');
+            fs.writeFileSync(path.join(dir, 'long.xml'), long);
+            if (!(await resolve.ImportUserPreferencesPreset(path.join(dir, 'long.xml'), LONG))) throw new Error('could not import the longer setting');
+            if (!(await resolve.LoadUserPreferencesPreset(LONG))) throw new Error('could not load the longer setting');
+            swapped = true;
+        } catch (e) {
+            log('long titles: inserting with the usual generator duration --', String(e && e.message || e));
+        }
+        try {
+            return await fn();
+        } finally {
+            if (swapped && !(await quiet(() => resolve.LoadUserPreferencesPreset(MINE)))) {
+                log('long titles: COULD NOT put the preferences back; preset "' + MINE + '" holds them');
+            } else {
+                await quiet(() => resolve.DeleteUserPreferencesPreset(MINE));
+            }
+            await quiet(() => resolve.DeleteUserPreferencesPreset(LONG));
+            try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp */ }
+        }
+    }
+
+    // A clip to a track and start; a new one that cannot go there is deleted.
+    async place(uid, track, start) {
+        const { tl } = await this.ctx();
+        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
+        const item = await this.item(uid);
+        if (track > Number(await tl.GetTrackCount('video'))) await tl.AddTrack('video');
+        if (!(await item.SetPosition({ trackIndex: track, startFrame: start }))) {
+            await tl.DeleteClips([item], false);
+            this.items.delete(uid);
+            throw new Error('Could not move the new title to V' + track + ' at ' + frameToTc(start, fps) + '.');
+        }
+    }
+
+    // Where a clip is and how far its end can move by trimming. Resolve gives
+    // every title a nominal source as long as the Standard Generator Duration
+    // (5 s by default) and its scripting only trims within it: the right
+    // offset cannot go below 0 (main.js resize says so).
+    async span(uid) {
+        const it = await this.item(uid);
+        const [, track] = listOf(await it.GetTrackTypeAndIndex());
+        return { start: Number(await it.GetStart()), end: Number(await it.GetEnd()), track: Number(track), right: Number(await it.GetRightOffset()) };
+    }
+
+    async isFree(track, start, end, ignoreUid) {
+        const { tl } = await this.ctx();
+        return this.trackFree(tl, track, start, end, ignoreUid);
     }
 
     // Moves a clip (start frame and/or track). A track that is taken over the

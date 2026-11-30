@@ -85,8 +85,8 @@ handle('options', ({ key, input }) => timeline.options(key, input));
 handle('frame', ({ frame, max }) => timeline.frame(frame, max));
 handle('bounds', ({ uid, frame }) => timeline.bounds(uid, frame));
 handle('move', ({ uid, start, track }) => timeline.move(uid, start, track));
-handle('length', ({ uid, length }) => timeline.setLength(uid, length));
-handle('trimStart', ({ uid, start }) => timeline.trimStart(uid, start));
+handle('length', ({ uid, length }) => resize(uid, null, length));
+handle('trimStart', ({ uid, start }) => resize(uid, start, null));
 handle('remove', ({ uids }) => timeline.remove(uids));
 handle('playhead', ({ frame }) => timeline.setPlayhead(frame));
 handle('playheadFrame', () => timeline.playheadFrame());
@@ -140,6 +140,32 @@ async function addLayer({ start, length, fromTrack, values }) {
     return layer;
 }
 handle('add', addLayer);
+
+// A title's new start and/or length. Resolve gives every title a nominal
+// source as long as its Standard Generator Duration when it was inserted (5 s
+// by default; an hour for titles the panel inserts, timeline.withLongTitles),
+// and its scripting trims only within it (timeline.span): past that it
+// refuses. The panel says so; the title can be dragged longer in Resolve's
+// own timeline, which the panel then follows.
+async function resize(uid, start, length) {
+    const sp = await timeline.span(uid);
+    const ns = start ?? sp.start;
+    const ne = length != null ? sp.start + length : sp.end;
+    if (ne - ns < 1) throw new Error('A title needs at least one frame.');
+    if (!(await timeline.isFree(sp.track, ns, ne, uid))) throw new Error('Something is in the way on V' + sp.track + '.');
+    const grow = (ne - ns) - (sp.end - sp.start);
+    if (sp.right - grow < 0) {
+        const fps = (await timeline.info()).fps || 24;
+        const secs = (f) => (Math.round(f / fps * 10) / 10) + ' s';
+        const most = sp.end - sp.start + sp.right;      // the nominal source
+        throw new Error('Resolve lets a script set this title\'s length only up to ' + secs(most) +
+            ' (the generator length it was made with). Drag its ' + (start != null ? 'start' : 'end') +
+            ' in Resolve\'s timeline instead; the panel follows. Titles the panel makes have an hour of room.');
+    }
+    if (start != null) await timeline.trimStart(uid, ns);
+    else await timeline.setLength(uid, ne - ns);
+    return { uid };
+}
 
 // Layouts: a set of layers saved as a file, to place again elsewhere, with a
 // short preview beside it (<name>.preview: the entrance as JPEG frames).

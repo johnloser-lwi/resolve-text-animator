@@ -84,10 +84,19 @@
       <span id="tc" class="mono">--:--:--:--</span>
       <button id="fromResolve" title="Go to Resolve's playhead">From Resolve</button>
       <button id="toResolve" title="Put Resolve's playhead here">To Resolve</button>
+      <span class="sep"></span>
+      <button id="startToHead" title="Trim the selected layers so each one starts at the panel's frame, its end kept">Start to Playhead</button>
+      <button id="endToHead" title="Trim the selected layers so each one ends at the panel's frame, its start kept">End to Playhead</button>
       <label class="check" title="Play the sound of the audio clips under the titles, from their media files (no Fairlight effects or clip volume)"><input type="checkbox" id="sound" checked> Sound</label>
       <label class="check livesw" title="Off: Resolve renders only the titles for the stage, not the footage under them -- lighter on a heavy timeline. The text still updates and plays; the grabbed reference stands in for the footage."><input type="checkbox" id="footageSw" checked> Footage</label>
     </div>
+    <div id="tbGrip" title="Drag to resize the timing bar; double-click to fit every track"></div>
     <div id="timebar"><canvas id="timeCanvas"></canvas></div>
+    <div id="timebarFoot">
+      <button id="fitView" title="Fit the loaded layers (Z)">Fit</button>
+      <span class="dim">Zoom</span>
+      <input type="range" id="zoom" min="0" max="1000" value="0" title="Zoom (also a pinch, or Cmd + wheel; Z fits)">
+    </div>
   </section>
 
   <aside id="inspector">

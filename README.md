@@ -584,11 +584,34 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   from still to gone; Anim In and Anim Out share the one Custom shape, as the
   plugin does. `tools/curvecheck/` shows the editor on its own and checks its
   maths against `tools/easingdump.cpp` (they agree to about 1e-6).
-- **The timing bar** shows each clip with its entrance and exit shaded. Drag a
+- **The timing bar** has a row per track, as in Resolve (V1 at the bottom,
+  the rows sitting on the bar's bottom edge), each clip in its track's row with its entrance and exit shaded. Selecting works as on the
+  stage: click a clip (Shift or Cmd to add or take away), click empty space
+  for nothing, drag across empty space for a box selection. The grip above
+  it resizes it (double-click: fit every track); with more tracks than fit,
+  the wheel scrolls the rows. The view stays where you put it, as in
+  Resolve: the *Zoom* slider below, a pinch or Cmd + wheel zoom about the
+  playhead, a sideways swipe, Shift + wheel or a middle-button drag pans, and
+  *Z* (or *Fit*) fits the loaded layers. The playhead can go anywhere on the
+  timeline, before and after the layers (not before the timeline's start);
+  hold *C* and it follows the pointer over the bar.
+  Loading clips keeps the zoom and centres the view on them. *Start to Playhead* trims each selected clip
+  to start at the panel's frame with its end kept; *End to Playhead* trims
+  it to end there with its start kept. Moves, trims and track changes made
+  here are each one step of the panel's Undo. Drag a
   clip to move it in time, its right edge to change its length, its left edge
   to change where it starts with its end staying put (the clip is moved and
   its length set to match, as Resolve's scripting cannot trim a head; the
-  entrance, timed from the start, moves with it), the ruler to scrub. A dashed line marks Resolve's own playhead, which is where Place
+  entrance, timed from the start, moves with it), the ruler to scrub.
+  Resolve gives every title a nominal source as long as its Standard
+  Generator Duration when it was inserted (5 s by default), and its
+  scripting can only trim a title within that. So the panel inserts its
+  titles (+ Text, Duplicate, Place Layout) with that preference set to an
+  hour for the moment of the insert -- your preferences are saved as a
+  preset, a copy with the longer duration is loaded, and yours are loaded
+  back -- and they can be made up to an hour long here. A drag past the
+  limit of an older title is refused with a note saying so: drag its edge in
+  Resolve's own timeline instead, and the panel follows. A dashed line marks Resolve's own playhead, which is where Place
   Layout puts a layout's first animation. Space plays from the panel's frame
   (at full speed once a frame has been rendered). With *Sound* on, the audio
   clips under the titles play too, from their media files (no Fairlight
