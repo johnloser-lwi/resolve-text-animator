@@ -156,7 +156,7 @@ select { width: 100%; }
 .lrow { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 6px; cursor: pointer; position: relative; }
 .lrow:hover { background: var(--panel2); }
 .lrow.on { background: #2c3a57; }
-.lrow img, .lrow .noimg { width: 96px; height: 54px; border-radius: 3px; background: #000; object-fit: cover; flex: none; }
+.lrow img, .lrow .noimg { width: 96px; height: 54px; border-radius: 3px; background: #000; object-fit: contain; flex: none; }
 .lrow .noimg { display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--dim); background: #111; }
 .lrow .txt { flex: 1; min-width: 0; }
 .lrow .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -173,3 +173,12 @@ select { width: 100%; }
 #pickEmpty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 #pickInfo { line-height: 1.5; }
 #pickPlace { align-self: flex-end; margin-top: auto; padding: 6px 18px; }
+
+/* The stage's Overlays and Guides menus */
+.popover { position: fixed; z-index: 50; background: #232327; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; min-width: 220px; box-shadow: 0 6px 24px rgba(0,0,0,0.5); }
+.popover.hidden { display: none; }
+.popover .check { color: var(--text, #ddd); }
+.popover .mhead { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); margin-top: 4px; }
+.popover .mfoot { font-size: 10px; max-width: 240px; white-space: normal; line-height: 1.35; }
+.popover button { align-self: flex-start; }
+.swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-left: 2px; }

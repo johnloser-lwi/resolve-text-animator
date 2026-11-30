@@ -228,10 +228,14 @@ class Timeline {
     // Frames of several clips, each rendered alone and laid over the others
     // (lighten), on black: a layout's preview without the footage under it.
     // Returns JPEG data URLs, one per timeline frame asked for.
+    // `size` is the long side, so a vertical (9:16) timeline comes out as
+    // sharp as a landscape one.
     async composite(uids, frames, size) {
         const { tl } = await this.ctx();
-        const W = size || 400;
-        const H = Math.round(W * Number(await tl.GetSetting('timelineResolutionHeight') || 1080) / Number(await tl.GetSetting('timelineResolutionWidth') || 1920));
+        const tw = Number(await tl.GetSetting('timelineResolutionWidth') || 1920), th = Number(await tl.GetSetting('timelineResolutionHeight') || 1080);
+        const L = size || 400;
+        const W = tw >= th ? L : Math.round(L * tw / th);
+        const H = tw >= th ? Math.round(L * th / tw) : L;
         const clips = [];
         for (const u of uids) {
             const it = await this.item(u);
@@ -243,7 +247,7 @@ class Timeline {
             for (let i = 3; i < acc.length; i += 4) acc[i] = 255;
             for (const c of clips) {
                 if (f < c.s || f >= c.e) continue;
-                const r = await c.it.ExportFrame(f - c.s + c.lo, { outputType: 'encodedString', encodedImageFormat: 'png', maxDimension: W });
+                const r = await c.it.ExportFrame(f - c.s + c.lo, { outputType: 'encodedString', encodedImageFormat: 'png', maxDimension: L });
                 if (!r || !r.success) continue;
                 let img = nativeImage.createFromBuffer(Buffer.from(r.data, 'base64'));
                 const sz = img.getSize();

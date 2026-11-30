@@ -60,7 +60,8 @@
       <div class="cluster">
         <label class="check"><input type="checkbox" id="toFrame"> To frame</label>
         <label class="check"><input type="checkbox" id="snap" checked> Snap</label>
-        <label class="check"><input type="checkbox" id="safe" checked> Safe areas</label>
+        <button id="overlayBtn" title="Grids and short-form safe zones to lay out against (any number at once)">Overlays ▾</button>
+        <button id="guideBtn" title="Rulers and your own guides">Guides ▾</button>
         <label class="check"><input type="checkbox" id="boxes" checked> Boxes</label>
       </div>
       <div class="cluster" title="A frame from Resolve without the titles, to lay out against">
@@ -123,6 +124,9 @@
   </div>
 </div>
 
+<div id="overlayMenu" class="popover hidden"></div>
+<div id="guideMenu" class="popover hidden"></div>
+
 <div id="modal" class="hidden">
   <div class="box">
     <div id="modalTitle"></div>
@@ -138,6 +142,7 @@
 <script src="../../workflow/js/curve.js"></script>
 <script src="../../workflow/js/app.js"></script>
 <script src="../../workflow/js/sound.js"></script>
+<script src="../../workflow/js/overlays.js"></script>
 <script src="../../workflow/js/stage.js"></script>
 <script src="../../workflow/js/timebar.js"></script>
 <script src="../../workflow/js/inspector.js"></script>

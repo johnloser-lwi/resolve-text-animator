@@ -1,6 +1,6 @@
 // The stage: Resolve's own render of the frame, with the layers' boxes over
 // it to select, drag, snap and align.
-/* global App, $, Sound, Inspector */
+/* global App, $, Sound, Inspector, Overlays */
 const Stage = {
     cache: new Map(),       // `${gen}:${frame}:${size}` -> data URL
     inflight: false,
@@ -22,7 +22,8 @@ const Stage = {
         this.canvas.addEventListener('pointermove', (e) => this.move(e));
         this.canvas.addEventListener('pointerup', (e) => this.up(e));
         this.canvas.addEventListener('dblclick', (e) => this.dbl(e));
-        for (const id of ['safe', 'boxes']) $(id).addEventListener('change', () => this.draw());
+        this.canvas.addEventListener('pointerleave', () => { Overlays.hover = null; if (Overlays.rulers) this.draw(); });
+        $('boxes').addEventListener('change', () => this.draw());
         document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => this.align(b.dataset.align)));
         App.on('frame', () => this.request());
         App.on('values', () => this.draw());
@@ -33,10 +34,12 @@ const Stage = {
     layout() {
         const W = this.wrap.clientWidth, H = this.wrap.clientHeight;
         const aspect = App.info ? App.info.width / App.info.height : 16 / 9;
-        const pad = 16;
-        let w = W - pad * 2, h = w / aspect;
-        if (h > H - pad * 2) { h = H - pad * 2; w = h * aspect; }
-        this.rect = { x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w: Math.round(w), h: Math.round(h) };
+        // Room for the rulers along the top and left when they show.
+        const pad = 16, lead = Overlays.rulers ? 18 + 10 : pad;
+        const AW = W - lead - pad, AH = H - lead - pad;
+        let w = AW, h = w / aspect;
+        if (h > AH) { h = AH; w = h * aspect; }
+        this.rect = { x: Math.round(lead + (AW - w) / 2), y: Math.round(lead + (AH - h) / 2), w: Math.round(w), h: Math.round(h) };
         for (const el of [this.img, $('refImg')]) Object.assign(el.style, { left: this.rect.x + 'px', top: this.rect.y + 'px', width: this.rect.w + 'px', height: this.rect.h + 'px' });
         const dpr = window.devicePixelRatio || 1;
         this.canvas.width = Math.round(W * dpr);
@@ -49,7 +52,8 @@ const Stage = {
 
     size() {
         const dpr = window.devicePixelRatio || 1;
-        return Math.min(1920, Math.max(320, Math.ceil(this.rect.w * dpr / 64) * 64));
+        // The long side: a vertical timeline's frame is taller than wide.
+        return Math.min(1920, Math.max(320, Math.ceil(Math.max(this.rect.w, this.rect.h) * dpr / 64) * 64));
     },
 
     // Fetches the panel's frame from Resolve; a request while one is out is
@@ -117,6 +121,12 @@ const Stage = {
         return { x1: c[0] - hw, x2: c[0] + hw, y1: 1 - c[1] - hh, y2: 1 - c[1] + hh, estimated: true };
     },
 
+    // A pointer event on the canvas, in canvas px.
+    toPx(e) {
+        const r = this.canvas.getBoundingClientRect();
+        return { x: e.clientX - r.left, y: e.clientY - r.top };
+    },
+
     toFrac(e) {
         const r = this.canvas.getBoundingClientRect();
         return { x: (e.clientX - r.left - this.rect.x) / this.rect.w, y: (e.clientY - r.top - this.rect.y) / this.rect.h };
@@ -137,7 +147,22 @@ const Stage = {
     },
 
     down(e) {
-        if (!App.layers.length || e.button !== 0) return;
+        if (e.button !== 0 || !App.info) return;
+        // A ruler: a new guide, dragged out of it.
+        const q = this.toPx(e);
+        const axis = Overlays.hitRuler(q.x, q.y);
+        if (axis) {
+            this.canvas.setPointerCapture(e.pointerId);
+            const g = { axis, at: Overlays.guideAt(axis, q.x, q.y, this.rect, e.altKey) };
+            this.drag = { kind: 'guide', g };
+            this.draw();
+            return;
+        }
+        if (!App.layers.length) {
+            const g = Overlays.hitGuide(q.x, q.y, this.rect);
+            if (g) { this.canvas.setPointerCapture(e.pointerId); this.drag = { kind: 'guide', g }; }
+            return;
+        }
         this.canvas.setPointerCapture(e.pointerId);
         const p = this.toFrac(e);
         const corner = this.handleAt(p);
@@ -172,17 +197,29 @@ const Stage = {
                 dx: 0, dy: 0, begun: false, inflight: false, pending: false, final: false,
             };
         } else {
+            // A guide, where no layer is: moved.
+            const g = Overlays.hitGuide(q.x, q.y, this.rect);
+            if (g) { this.drag = { kind: 'guide', g }; return; }
             this.drag = { kind: 'marquee', p0: p, p1: p, add, base: new Set(App.selected) };
         }
     },
 
     move(e) {
         const d = this.drag;
+        const px = this.toPx(e);
+        if (Overlays.rulers) { Overlays.hover = px; if (!d) this.draw(); }
+        if (d && d.kind === 'guide') {
+            d.g.at = Overlays.guideAt(d.g.axis, px.x, px.y, this.rect, e.altKey);
+            this.draw();
+            return;
+        }
         if (!d || d.released) {
             const q = this.toFrac(e);
             const h = App.layers.length ? this.handleAt(q) : null;
             const l = !h && App.layers.length ? this.hit(q) : null;
-            this.canvas.style.cursor = h ? h.cursor : l ? 'move' : 'default';
+            const ruler = !h && !l && Overlays.hitRuler(px.x, px.y);
+            const g = !h && !l && !ruler && Overlays.hitGuide(px.x, px.y, this.rect);
+            this.canvas.style.cursor = h ? h.cursor : l ? 'move' : ruler ? (ruler === 'x' ? 'ew-resize' : 'ns-resize') : g ? (g.axis === 'x' ? 'ew-resize' : 'ns-resize') : 'default';
             return;
         }
         const p = this.toFrac(e);
@@ -217,6 +254,13 @@ const Stage = {
     up(e) {
         const d = this.drag;
         if (!d || d.released) return;
+        if (d.kind === 'guide') {
+            const px = this.toPx(e);
+            Overlays.dropGuide(d.g, px.x, px.y, this.rect);
+            this.drag = null;
+            this.draw();
+            return;
+        }
         if (d.kind === 'marquee') {
             if (Math.abs(d.p1.x - d.p0.x) * this.rect.w < 3 && Math.abs(d.p1.y - d.p0.y) * this.rect.h < 3 && !d.add) App.select([]);
             this.drag = null;
@@ -235,8 +279,11 @@ const Stage = {
     },
 
     dbl(e) {
-        const l = this.hit(this.toFrac(e));
-        if (l) this.editText(l);
+        const l = App.layers.length ? this.hit(this.toFrac(e)) : null;
+        if (l) { this.editText(l); return; }
+        const px = this.toPx(e);
+        const g = Overlays.hitGuide(px.x, px.y, this.rect);
+        if (g) Overlays.editGuide(g);
     },
 
     // Editing a layer's text where it is: a box over the title, its text
@@ -392,10 +439,13 @@ const Stage = {
         return perKey;
     },
 
-    // What a moving or scaling selection snaps to: the frame's centre, edges
-    // and title-safe lines, and the borders and centres of every other layer.
+    // What a moving or scaling selection snaps to: the frame's centre and
+    // edges, your guides, the lines of the overlays that show (thirds, safe
+    // areas, platform zones), and the borders and centres of every other layer.
     snapLines(exclude) {
-        const xs = [0.5, 0.05, 0.95, 0, 1], ys = [0.5, 0.05, 0.95, 0, 1];
+        const xs = [0.5, 0, 1], ys = [0.5, 0, 1];
+        const o = Overlays.snapLines();
+        xs.push(...o.xs); ys.push(...o.ys);
         for (const l of App.layers) {
             if (exclude.has(l.key)) continue;
             const b = this.box(l);
@@ -543,12 +593,7 @@ const Stage = {
         if (!App.info) return;
         const X = (x) => r.x + x * r.w, Y = (y) => r.y + y * r.h;
         c.lineWidth = 1;
-        if ($('safe').checked) {
-            c.strokeStyle = 'rgba(255,255,255,0.16)';
-            c.setLineDash([4, 4]);
-            for (const m of [0.035, 0.05]) c.strokeRect(X(m) + 0.5, Y(m) + 0.5, r.w * (1 - 2 * m), r.h * (1 - 2 * m));
-            c.setLineDash([]);
-        }
+        Overlays.drawOverlays(c, r);
         const showAll = $('boxes').checked;
         for (const l of App.layers) {
             const sel = App.selected.has(l.key);
@@ -600,6 +645,7 @@ const Stage = {
             c.stroke();
         }
         const d = this.drag;
+        Overlays.drawGuides(c, r, d && d.kind === 'guide' ? d.g : null);
         if (d && d.kind === 'marquee') {
             c.strokeStyle = 'rgba(61,126,255,0.9)';
             c.fillStyle = 'rgba(61,126,255,0.12)';
@@ -607,6 +653,7 @@ const Stage = {
             const w = Math.abs(d.p1.x - d.p0.x) * r.w, h = Math.abs(d.p1.y - d.p0.y) * r.h;
             c.fillRect(x, y, w, h); c.strokeRect(x + 0.5, y + 0.5, w, h);
         }
+        Overlays.drawRulers(c, r);
     },
 
     // Plays from the panel's frame, looping over the layers. The first pass
@@ -673,8 +720,9 @@ const Stage = {
     black(size) {
         if (this.blackUrl && this.blackSize === size) return this.blackUrl;
         const c = document.createElement('canvas');
-        c.width = size;
-        c.height = Math.round(size * (App.info ? App.info.height / App.info.width : 9 / 16));
+        const ar = App.info ? App.info.width / App.info.height : 16 / 9;   // size is the long side
+        c.width = ar >= 1 ? size : Math.round(size * ar);
+        c.height = ar >= 1 ? Math.round(size / ar) : size;
         const g = c.getContext('2d');
         g.fillStyle = '#000';
         g.fillRect(0, 0, c.width, c.height);

@@ -515,7 +515,7 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
 - **The stage** is Resolve's own render of the frame, footage underneath
   included, so it is exactly what the timeline shows. Click, Shift-click or
   drag a box to select; drag to move (Shift locks the axis, Alt turns off
-  snapping to the centre, the safe areas and the other layers); arrow keys
+  snapping -- see Snapping below); arrow keys
   nudge a pixel, Shift ten. Double-click a text (or press Enter with one
   selected) to edit it right there: Enter keeps it, Shift+Enter is a new
   line, Esc drops it. Drag a corner handle to scale the selection, text
@@ -524,6 +524,32 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   and the safe areas, and to 100% (Cmd scales freely). The align and
   distribute buttons work on the
   selection, or on the frame with *To frame* (or one layer).
+- **Overlays** (the stage toolbar's *Overlays* menu) are built-in grids to
+  lay out against, not editable, any number at once, each in its colour:
+  *Rule of thirds*, *Centre lines*, *Title & action safe*, and the safe zones
+  of the short-form platforms -- *TikTok*, *Instagram Reels*, *Facebook
+  Reels*, *YouTube Shorts*, *Meta Ads · Reels* and *Meta Ads · Stories*. A
+  zone tints what the app covers and outlines what stays clear; a key shows
+  which colour is which. The zones are made for 9:16: on a vertical
+  timeline they fill the frame, on a 16:9 one they sit on the centre 9:16
+  cut, top to bottom, to check the framing. The grids are in percentages,
+  so they fit either. The platforms publish no single exact spec, so the
+  margins are conservative current figures, listed with their sources at
+  the top of `workflow/js/overlays.js` to change there.
+- **Rulers and guides** (the *Guides* menu): *Rulers* puts rulers along the
+  stage's top and left, in the timeline's pixels, with the pointer marked.
+  Drag out of the top ruler for a horizontal guide, the left one for a
+  vertical; drag a guide to move it, back onto a ruler (or off the frame)
+  to remove it, double-click it to type its position in pixels. Guides are
+  yours, kept per timeline; *Lock guides* leaves them alone, *Clear guides*
+  removes them. A guide being dragged snaps to the frame, the overlays and
+  the layers (Alt: not).
+- **Snapping**, with *Snap* on: a moving or scaling layer snaps to the
+  frame's edges and centre, the other layers, your guides and the lines of
+  every overlay that shows (thirds, safe areas, the platforms' safe boxes).
+  Alt turns it off for one drag. Vertical (9:16) timelines work throughout:
+  the stage, the boxes, the renders and the previews follow the timeline's
+  shape.
 - **Quick Effects** (the right-hand column's other half; the switch at its
   top flips between it and the Inspector) does the common things in a click,
   for every selected layer, as one undo step each:
