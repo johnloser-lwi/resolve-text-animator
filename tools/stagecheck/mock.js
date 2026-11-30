@@ -1,0 +1,114 @@
+// A stand-in for the panel's bridge to Resolve (preload.js's window.ta), so the
+// window can be tried in a browser: three titles kept in memory, frames drawn
+// with the browser's own text, boxes measured from that drawing.
+(function () {
+    const W = 1920, H = 1080;
+    const base = { textFont: 0, textStyle: 0, fontFamily: 'Helvetica Neue', fontStyle: 'Bold', textColorRed: 1, textColorGreen: 1, textColorBlue: 1, textColorAlpha: 1,
+        textTracking: 0, textLineSpacing: 1, textAnchorH: 1, textAnchorV: 1, textJustify: 1, textWrap: 0, textStyles: '', enableIn: 1, groupMode: 1, animation: 1,
+        startTime: 0, duration: 12, stagger: 2, easing: 2, springBounce: 0.25, easeX1: 0.25, easeY1: 0.1, easeX2: 0.25, easeY2: 1, enableOut: 0, linkOut: 1 };
+    const store = [
+        { key: 'a#TA', uid: 'a', tool: 'TA', name: 'Title', track: 2, start: 0, end: 120, leftOffset: 0, values: Object.assign({}, base, { textString: 'BIG HEADLINE', textSize: 0.14, textCenter: [0.5, 0.62] }) },
+        { key: 'b#TA', uid: 'b', tool: 'TA', name: 'Title', track: 3, start: 0, end: 120, leftOffset: 0, values: Object.assign({}, base, { textString: 'a smaller line under it', textSize: 0.06, textCenter: [0.5, 0.45] }) },
+        { key: 'c#TA', uid: 'c', tool: 'TA', name: 'Title', track: 4, start: 10, end: 120, leftOffset: 0, values: Object.assign({}, base, { textString: 'Corner tag', textSize: 0.05, textCenter: [0.2, 0.2], fontStyle: 'Regular' }) },
+    ];
+    const canvas = document.createElement('canvas');
+    const g = canvas.getContext('2d');
+    const font = (v, px) => (/bold/i.test(v.fontStyle) ? 'bold ' : '') + px + 'px "' + v.fontFamily + '", sans-serif';
+    function box(l) {
+        const v = l.values, px = v.textSize * H;
+        g.font = font(v, px);
+        const w = g.measureText(v.textString).width / W, h = px * 0.74 / H;
+        const cx = v.textCenter[0], cy = 1 - v.textCenter[1];
+        return { x1: cx - w / 2, x2: cx + w / 2, y1: cy - h / 2, y2: cy + h / 2 };
+    }
+    function render(max, onlyUids) {
+        const s = Math.min(1, max / W);
+        canvas.width = Math.round(W * s); canvas.height = Math.round(H * s);
+        g.fillStyle = onlyUids ? '#000' : '#20242c'; g.fillRect(0, 0, canvas.width, canvas.height);
+        for (const l of store) {
+            if (onlyUids && !onlyUids.includes(l.uid)) continue;
+            const v = l.values, b = box(l);
+            g.font = font(v, v.textSize * H * s);
+            g.fillStyle = 'rgb(' + [v.textColorRed, v.textColorGreen, v.textColorBlue].map((c) => Math.round(c * 255)).join(',') + ')';
+            g.textBaseline = 'middle'; g.textAlign = 'center';
+            g.fillText(v.textString, (b.x1 + b.x2) / 2 * canvas.width, (b.y1 + b.y2) / 2 * canvas.height);
+        }
+        return { data: canvas.toDataURL('image/jpeg', 0.9).split(',')[1], width: canvas.width, height: canvas.height };
+    }
+    const clone = (x) => JSON.parse(JSON.stringify(x));
+    // A preview like the panel's: the words rising and fading in, on black.
+    function mockPreview(n, words) {
+        const c = document.createElement('canvas');
+        c.width = 400; c.height = 225;
+        const x = c.getContext('2d');
+        const frames = [];
+        words = words || ['BIG', 'HEADLINE'];
+        for (let i = 0; i < n; i++) {
+            x.fillStyle = '#000'; x.fillRect(0, 0, 400, 225);
+            x.font = 'bold 40px "Helvetica Neue", sans-serif'; x.textBaseline = 'middle';
+            let at = 90;
+            words.forEach((w, k) => {
+                const t = Math.max(0, Math.min(1, (i - k * 4) / 10)), e = 1 - Math.pow(1 - t, 3);
+                x.globalAlpha = e; x.fillStyle = '#fff';
+                x.fillText(w, at, 112 + (1 - e) * 30);
+                at += x.measureText(w + ' ').width;
+            });
+            x.globalAlpha = 1;
+            frames.push(c.toDataURL('image/jpeg', 0.8));
+        }
+        return { fps: 24, step: 1, frames };
+    }
+    const layouts = [
+        { name: 'Lower third', layers: 2, length: 120, fps: 24, preview: mockPreview(22, ['Jane', 'Doe']) },
+        { name: 'Big title stack', layers: 3, length: 96, fps: 24, preview: mockPreview(26) },
+        { name: 'Old one', layers: 1, length: 72, fps: 24, preview: null },
+    ];
+    window.mockStore = store;
+    window.mockPlayhead = 60;
+    window.mockWrites = [];
+    window.ta = {
+        info: async () => ({ name: 'Mock', uid: 'm', fps: 24, start: 0, end: 240, width: W, height: H, playhead: window.mockPlayhead, tracks: 4 }),
+        layers: async () => clone(store),
+        selectionIds: async () => [],
+        read: async ({ key }) => clone(store.find((l) => l.key === key).values),
+        options: async () => ['Regular', 'Bold'],
+        frame: async ({ max }) => render(max || 960),
+        bounds: async ({ uid }) => box(store.find((l) => l.uid === uid)),
+        write: async ({ keys, values, perKey, undo }) => {
+            window.mockWrites.push(clone({ keys, values, perKey, undo }));
+            for (const k of keys || Object.keys(perKey)) Object.assign(store.find((l) => l.key === k).values, perKey ? perKey[k] : values);
+            return keys || Object.keys(perKey);
+        },
+        describe: async () => ({ textFont: { options: ['Helvetica Neue'] } }),
+        playheadFrame: async () => window.mockPlayhead,
+        onTop: async (on) => { window.mockOnTop = on; return on; },
+        footage: async () => window.mockFootage || [],
+        audioClips: async () => window.mockAudio || [],
+        titlesFrame: async ({ uids, max }) => { window.mockTitleRenders = (window.mockTitleRenders || 0) + 1; return 'data:image/jpeg;base64,' + render(max || 960, uids).data; },
+        // A stand-in "footage" frame: a sky-to-ground gradient with a horizon.
+        reference: async ({ frame }) => {
+            const c = document.createElement('canvas'); c.width = 640; c.height = 360;
+            const x = c.getContext('2d');
+            const g = x.createLinearGradient(0, 0, 0, 360); g.addColorStop(0, '#3d6fa8'); g.addColorStop(0.6, '#d9a066'); g.addColorStop(0.61, '#4a5a3a'); g.addColorStop(1, '#2a3320');
+            x.fillStyle = g; x.fillRect(0, 0, 640, 360);
+            x.fillStyle = '#20242c'; x.fillRect(420, 120, 120, 100);
+            return { frame: frame ?? window.mockPlayhead, data: c.toDataURL('image/jpeg', 0.85) };
+        },
+        move: async () => true, length: async () => true,
+        trimStart: async ({ uid, start }) => { const l = store.find((x) => x.uid === uid); l.start = start; window.mockTrim = { uid, start, end: l.end }; return true; }, remove: async () => true, playhead: async () => true,
+        add: async () => { throw new Error('not in the mock'); },
+        layouts: async () => layouts.filter((l) => !l.trashed).map(({ name, layers, length, fps, preview }) => ({ name, layers, length, fps, preview: !!preview })),
+        layoutPreview: async ({ name }) => (layouts.find((l) => l.name === name) || {}).preview || null,
+        saveLayout: async ({ name, layout, preview }) => {
+            const n = name.trim();
+            const i = layouts.findIndex((l) => l.name === n);
+            const entry = { name: n, layers: layout.layers.length, length: Math.max(...layout.layers.map((x) => x.relStart + x.length)), fps: 24, preview: preview ? mockPreview(preview.frames.length) : null };
+            if (i >= 0) layouts[i] = entry; else layouts.unshift(entry);
+            window.lastSavedPreview = preview;
+            return n;
+        },
+        deleteLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = true; return true; },
+        restoreLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = false; return true; },
+        placeLayout: async ({ name }) => { window.lastPlaced = name; return []; },
+    };
+})();

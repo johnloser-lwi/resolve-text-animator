@@ -333,6 +333,7 @@ const LayoutEntry kLayout[] = {
     {"enableIn", kSecIn, "inSetup"},
     {"groupMode", kSecIn, "inSetup"},
     {"animation", kSecIn, "inSetup"},
+    {"fadeIn", kSecIn, "inSetup"},
     {"inTiming", kSecIn, nullptr},
     {"setStartToPlayhead", kSecIn, "inTiming"},
     {"startTime", kSecIn, "inTiming"},
@@ -362,6 +363,7 @@ const LayoutEntry kLayout[] = {
     {"mirrorOut", kSecOut, "outSetup"},
     {"outGroupMode", kSecOut, "outSetup"},
     {"outAnimation", kSecOut, "outSetup"},
+    {"outFade", kSecOut, "outSetup"},
     {"outTiming", kSecOut, nullptr},
     {"setOutEndToPlayhead", kSecOut, "outTiming"},
     {"outOffset", kSecOut, "outTiming"},
@@ -615,6 +617,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
 
     _groupMode = fetchChoiceParam("groupMode");
     _animation = fetchChoiceParam("animation");
+    _fadeIn = fetchBooleanParam("fadeIn");
     _easing = fetchChoiceParam("easing");
     _springBounce = fetchDoubleParam("springBounce");
     _order = fetchChoiceParam("order");
@@ -652,6 +655,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
 
     _outGroupMode = fetchChoiceParam("outGroupMode");
     _outAnimation = fetchChoiceParam("outAnimation");
+    _outFade = fetchBooleanParam("outFade");
     _outEasing = fetchChoiceParam("outEasing");
     _outSpringBounce = fetchDoubleParam("outSpringBounce");
     _outOrder = fetchChoiceParam("outOrder");
@@ -1696,6 +1700,7 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
   OFX::BooleanParam *_singleElement, *_orderPick, *_isolate;
   OFX::PushButtonParam* _clearOverrides;
   OFX::BooleanParam *_showDiagnostics, *_motionBlur, *_adaptiveSamples, *_staggerByLength;
+  OFX::BooleanParam *_fadeIn = nullptr, *_outFade = nullptr;
   OFX::DoubleParam* _pixelsPerSample;
   OFX::StringParam* _hostWarning;
 
@@ -1913,6 +1918,7 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
 
   rta::StageSettings& in = anim.in;
   in.animation = rta::Animation(choiceAt(_animation, args.time, 0, 1));
+  in.fade = _fadeIn->getValueAtTime(args.time);
   in.easing = rta::Easing(choiceAt(_easing, args.time, 0, 5));
   in.bezier.springBounce = float(_springBounce->getValueAtTime(args.time));
   in.bezier.x1 = float(_easeX1->getValueAtTime(args.time));
@@ -1955,6 +1961,7 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     rta::StageSettings& o = anim.out;
     outMode = rta::GroupMode(choiceAt(_outGroupMode, args.time, 0, 3));
     o.animation = rta::Animation(choiceAt(_outAnimation, args.time, 0, 1));
+    o.fade = _outFade->getValueAtTime(args.time);
     o.easing = rta::Easing(choiceAt(_outEasing, args.time, 0, 5));
     o.bezier = in.bezier;  // the curve editor shapes a single custom curve
     o.bezier.springBounce = float(_outSpringBounce->getValueAtTime(args.time));
@@ -3285,6 +3292,15 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->setDefault(1);
     addParam(page, p);
   }
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("fadeIn");
+    p->setLabels("Fade", "Fade", "Fade In");
+    p->setHint(
+        "Fade each unit in with its movement. Off: a unit is fully opaque from its first "
+        "frame -- it pops on, still sliding, scaling or blurring as set.");
+    p->setDefault(true);
+    addParam(page, p);
+  }
   defineToggleGroup(desc, page, "inTiming", "Timing");
   {
     OFX::PushButtonParamDescriptor* p = desc.definePushButtonParam("setStartToPlayhead");
@@ -3507,6 +3523,15 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->appendOption("Fade");
     p->appendOption("Slide + Fade");
     p->setDefault(1);
+    addParam(page, p);
+  }
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("outFade");
+    p->setLabels("Out Fade", "Out Fade", "Fade Out");
+    p->setHint(
+        "Fade each unit out with its movement. Off: a unit stays fully opaque until its last "
+        "frame, then is gone. With Link to In, the entrance's Fade decides.");
+    p->setDefault(true);
     addParam(page, p);
   }
   defineToggleGroup(desc, page, "outTiming", "Timing");

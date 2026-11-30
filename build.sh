@@ -4,6 +4,12 @@
 #   ./build.sh            Release build
 #   ./build.sh --debug    Debug build
 #   ./build.sh --clean    wipe build/ first
+#   ./build.sh --no-panel build without installing the layout panel
+#
+# Every build first checks that the layout panel (workflow/) knows every plugin
+# control and resets to the plugin's defaults (tools/check_panel.py), and stops
+# if not; after building it installs the panel, so it is never left behind the
+# plugin. (The plugin itself is installed by install.sh.)
 #
 # Needs the Xcode command line tools (xcode-select --install) and CMake 3.20+
 # (brew install cmake). Ninja is used when present, Make otherwise.
@@ -11,11 +17,13 @@ set -euo pipefail
 
 CONFIG=Release
 CLEAN=0
+PANEL=1
 for arg in "$@"; do
   case "$arg" in
     --debug) CONFIG=Debug ;;
     --clean) CLEAN=1 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    --no-panel) PANEL=0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -40,6 +48,9 @@ if [ ! -f "$root/external/openfx/Support/Library/ofxsCore.cpp" ]; then
   git -C "$root/external/openfx" checkout -q FETCH_HEAD
 fi
 
+echo "==> Checking the layout panel against the plugin"
+python3 "$root/tools/check_panel.py" || die "the layout panel is out of step with the plugin (see above)"
+
 if [ "$CLEAN" = 1 ]; then rm -rf "$build"; fi
 
 generator="Unix Makefiles"
@@ -58,3 +69,8 @@ echo
 echo "Built:"
 echo "  $build/bundle/TextAnimator.ofx.bundle  ($(lipo -archs "$payload"))"
 echo "  $build/segtest"
+
+if [ "$PANEL" = 1 ]; then
+  echo
+  "$root/install.sh" --panel
+fi

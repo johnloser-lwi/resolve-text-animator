@@ -34,6 +34,10 @@ struct BezierEasing {
 // they are linked.
 struct StageSettings {
   Animation animation = Animation::SlideFade;
+  // Opacity follows the motion (true), or a unit is fully opaque from the
+  // moment its window opens to the moment it closes (false): it pops on and
+  // off, moving, scaling or blurring as set, but never see-through.
+  bool fade = true;
   Easing easing = Easing::CubicOut;
   BezierEasing bezier;
   Order order = Order::Forward;

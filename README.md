@@ -76,6 +76,15 @@ Fetches the OpenFX SDK at the same commit the Windows build uses, then produces
 load unsigned code), `build/segtest` and `build/metaltest`.
 `-DRTA_ENABLE_METAL=OFF` builds the CPU-only plugin instead.
 
+Both build scripts first run `tools/check_panel.py`, which compares the layout
+panel (`workflow/`) with the plugin: every plugin control must be in the
+panel's `js/schema.js` or listed as left out on purpose, and the defaults Quick
+Effects resets to must be the plugin's. A plugin change the panel has not
+caught up with stops the build with a list of what to fix. On the Mac,
+`build.sh` then installs the panel (`./install.sh --panel`; `--no-panel` skips
+it), so the panel is never left behind the plugin; `install.ps1` installs it on
+Windows.
+
 ## Install
 
 Windows:
@@ -165,8 +174,8 @@ on-screen controls on the Edit page.
 | Tab | Groups and controls |
 |---|---|
 | **Text** | **Text**: Use This Text, Input (Replace / Text Over Input), Text, Font, Style, Size, Color, Tracking, Line Spacing · **Layout**: Center, Horizontal and Vertical Anchor, Justify, Wrap Width · **Outline**: on/off, colour, thickness · **Shadow**: on/off, colour, offset, softness · **Background**: on/off, colour, padding, corner radius, a box per line or one round all · **Character Styling**: Selected Characters, Select All / None, and the selection's Font, Style, Size, Color, Tracking and Baseline Shift; Clear Selected / All Styling. Off, only the switch shows |
-| **In** | **Setup**: In Animation, Animate By (Character / Word / Line / Object), Animation (Fade, Slide + Fade) · **Timing**: Set Start to Playhead, Start / Duration / Stagger (**frames**, from the clip's first frame; fractional stagger allowed), Stagger by Length · **Motion**: Distance Units (% of Frame Height, % of Text Height, Pixels), Slide Distance / Angle (90° rises from below), Start Scale / Rotation / Blur · **Easing**: Easing (Linear, Smoothstep, Cubic Out, Back Out, Custom, Spring), Bounce (Spring only), Show Curve Editor, Curve X1–Y2 |
-| **Out** | **Setup**: Out Animation, Link to In, Mirror, Out Animate By, Out Animation Type · **Timing**: Set End to Playhead, End Offset (frames before the clip end at which it finishes), Clip Length Override, Out Duration / Stagger · **Motion**: Out Slide Distance / Angle, Out End Scale / Rotation / Blur, Out Easing, Out Bounce. All but the first three apply only with Link to In off |
+| **In** | **Setup**: In Animation, Animate By (Character / Word / Line / Object), Animation (Fade, Slide + Fade), Fade (off: each unit pops on fully opaque, still moving as set) · **Timing**: Set Start to Playhead, Start / Duration / Stagger (**frames**, from the clip's first frame; fractional stagger allowed), Stagger by Length · **Motion**: Distance Units (% of Frame Height, % of Text Height, Pixels), Slide Distance / Angle (90° rises from below), Start Scale / Rotation / Blur · **Easing**: Easing (Linear, Smoothstep, Cubic Out, Back Out, Custom, Spring), Bounce (Spring only), Show Curve Editor, Curve X1–Y2 |
+| **Out** | **Setup**: Out Animation, Link to In, Mirror, Out Animate By, Out Animation Type, Out Fade · **Timing**: Set End to Playhead, End Offset (frames before the clip end at which it finishes), Clip Length Override, Out Duration / Stagger · **Motion**: Out Slide Distance / Angle, Out End Scale / Rotation / Blur, Out Easing, Out Bounce. All but the first three apply only with Link to In off |
 | **Order** | **Order**: Order (Forward, Reverse, Center Out, Random, Manual), Line Order, Random Seed, Manual Order · **Links**: Link Elements · **Sequence**: Sequence · **Reveal Range**: Start At / End At Element, One Element Per Clip, Isolate · **Out Order**: the exit's own Order, Line Order and Random Seed |
 | **Detect** | **Detection**: Alpha Threshold, Word Gap, Character Gap, Character Padding, Min Mark Size, Auto Italic, Italic Slant, Reference Text · **Overrides**: Merge At, Split Before, Clear Overrides |
 | **Spacing** | **Tracking**: Offset, Anchor · **Line Spacing**: Offset, Anchor |
@@ -485,6 +494,113 @@ agrees — check both when changing the sampling core.
 
 Tune detection here, not in Resolve — the loop is seconds instead of a relaunch.
 
+### Text Animator Layout (Workflow Integration panel)
+
+A panel for laying out, styling and animating several titles at once, opened
+from **Workspace › Workflow Integrations › Text Animator Layout** (DaVinci
+Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
+`install.ps1` put it in place; Resolve finds it at launch.
+
+- **Layers** are Text Animator Titles on the timeline, one per track. With
+  *Follow selection* on, the panel loads whatever titles you select in the
+  timeline; *Load at Frame* loads every title under Resolve's playhead and
+  grabs that frame as the reference.
+- **The reference** is a frame from Resolve without the Text Animator titles
+  (the footage and other clips under them), shown behind the stage to lay out
+  against wherever you are in the timeline. It shows only on frames with
+  nothing but titles: wherever there is real footage the stage shows that,
+  still or playing, with nothing laid over it. *Grab Reference* takes it at
+  Resolve's playhead; the switch beside it hides it, the slider fades it. It
+  is remembered per timeline.
+- **The stage** is Resolve's own render of the frame, footage underneath
+  included, so it is exactly what the timeline shows. Click, Shift-click or
+  drag a box to select; drag to move (Shift locks the axis, Alt turns off
+  snapping to the centre, the safe areas and the other layers); arrow keys
+  nudge a pixel, Shift ten. Double-click a text (or press Enter with one
+  selected) to edit it right there: Enter keeps it, Shift+Enter is a new
+  line, Esc drops it. Drag a corner handle to scale the selection, text
+  size and spacing together, from the opposite corner (Alt: from the centre);
+  its edges snap to the other layers' borders and centres, the frame's centre
+  and the safe areas, and to 100% (Cmd scales freely). The align and
+  distribute buttons work on the
+  selection, or on the frame with *To frame* (or one layer).
+- **Quick Effects** (the right-hand column's other half; the switch at its
+  top flips between it and the Inspector) does the common things in a click,
+  for every selected layer, as one undo step each:
+  - *Arrange*: align left, centre, right, top, middle, bottom, and distribute
+    across or up and down, to the selection or the frame.
+  - *Looks*: eight ready entrances (Fade Up, Word Rise, Char Pop, Drop In,
+    Slide In, Blur In, Spring Up, Typewriter), each with the exit reversing
+    it; hover a tile to see it move. A look replaces the whole animation --
+    rotation, scale, order, the exit and the rest go back to the plugin's
+    defaults first -- keeping only when it plays (Start, End Offset). Tick
+    *Keep my other settings* to change only what the look sets.
+  - *In* and *Out*: animate by Char / Word / Line / All, a pad for the
+    direction (the centre: no movement), Scale and Blur, Distance, Speed and
+    four easings, with Curve… opening the full curve editor. The exit can be
+    Off, Reverse (back the way it came), Continue (on through) or Own.
+  Every button sets ordinary Text Animator controls, so the Inspector shows
+  what changed. Fade off makes each unit pop on fully opaque (Typewriter uses
+  that).
+- **The inspector** has every Text Animator control on the plugin's own tabs.
+  An edit applies to every selected layer; a control whose layers disagree
+  is marked with a dot. *Character Styling* styles a run of characters: drag
+  across them in its preview, then set size, colour, font, style, tracking or
+  baseline.
+- **The curve editor** (Easing, on Anim In and Anim Out) draws the stage's
+  easing with the plugin's own maths, with a dot where each frame lands, the
+  speed, and a strip that plays the motion at the layer's duration. Pick a
+  type, or a preset; drag Custom's two handles past 0 and 1 for anticipation
+  and overshoot (Shift snaps), or drag Spring's handle to set its bounce.
+  Grabbing a Smooth, Cubic Out or Back Out curve turns it into the Custom
+  curve of exactly that shape, ready to bend. A `cubic-bezier()` can be pasted
+  in, and *Save current* keeps your own presets. The exit is drawn as it plays,
+  from still to gone; Anim In and Anim Out share the one Custom shape, as the
+  plugin does. `tools/curvecheck/` shows the editor on its own and checks its
+  maths against `tools/easingdump.cpp` (they agree to about 1e-6).
+- **The timing bar** shows each clip with its entrance and exit shaded. Drag a
+  clip to move it in time, its right edge to change its length, its left edge
+  to change where it starts with its end staying put (the clip is moved and
+  its length set to match, as Resolve's scripting cannot trim a head; the
+  entrance, timed from the start, moves with it), the ruler to scrub. A dashed line marks Resolve's own playhead, which is where Place
+  Layout puts a layout's first animation. Space plays from the panel's frame
+  (at full speed once a frame has been rendered). With *Sound* on, the audio
+  clips under the titles play too, from their media files (no Fairlight
+  effects, clip volume or retiming); the sound is then the clock, so a frame
+  Resolve is too slow to render is skipped rather than letting the picture
+  fall behind.
+- **+ Text** adds a title at the panel's frame on the lowest free track, styled
+  like the selected layer; **Duplicate** copies the selection onto free
+  tracks; **Track ↑ / ↓** move it. Titles are inserted past the end of the
+  timeline and then moved into place, so nothing on the timeline ripples, and
+  your In/Out marks and playhead are put back.
+- **Save Layout… / Place Layout…** save the selected layers (look, animation,
+  position, timing and stacking) and place them again at any frame, on any
+  timeline. Saving also records the layers coming in, each rendered alone on
+  black, as a short preview: in the Place Layout picker, hovering a layout
+  plays it, × deletes it on the spot (Undo brings it back until the picker
+  closes), double-click or Enter places it so that its first animation starts at
+  Resolve's playhead. Layouts are JSON files in `~/Library/Application Support/Text
+  Animator Layout/layouts` (`%APPDATA%\Text Animator Layout\layouts` on
+  Windows).
+- **Keep on Top** (top right) keeps the panel's window above Resolve's.
+- **Footage** (beside the transport) off: Resolve renders only the titles
+  for the stage -- each title clip alone, laid together on black -- and not
+  the footage under them, which saves time when the footage is the heavy part
+  (effects, big or RAW media). The text still updates and plays, and the
+  grabbed reference stands in for the footage.
+- **Undo / Redo** in the panel (⌘Z, ⇧⌘Z) take back a whole edit on every layer
+  it touched. Resolve's own undo keeps one step per title, so there the same
+  edit to five layers takes five Cmd-Z.
+
+How it talks to Resolve, for whoever changes it: the Workflow Integration
+bridge hands back Fusion comps whose tools have no methods, so every read and
+write of a Text Animator node runs as Lua inside the comp (`comp.Execute`),
+which finishes after the call returns; results come back through
+`comp:SetData` / `comp.GetData` (`workflow/lib/fusion.js`). Frames come from
+`Timeline.ExportFrame`, a layer's box from `TimelineItem.ExportFrame` of that
+clip alone. The panel logs to `~/Library/Logs/Text Animator Layout/panel.log`.
+
 ## Layout
 
 | | |
@@ -503,6 +619,10 @@ Tune detection here, not in Resolve — the loop is seconds instead of a relaunc
 | `tools/texttest.cpp` | the Text tab's engine outside Resolve |
 | `fusion/` | the Text Animator Title, a Fusion title (a group); `tools/make_title_macro.py` writes it |
 | `skills/` | the Claude skill that styles and animates a title from a description |
+| `workflow/` | the Text Animator Layout panel, a Workflow Integration (Electron): `lib/` talks to Resolve, `js/` is the window |
+| `tools/stagecheck/` | the panel's window against a stand-in for Resolve, to try the stage in a browser |
+| `tools/check_panel.py` | checks the panel against the plugin's controls and defaults; run by both build scripts |
+| `tools/easingdump.cpp`, `tools/curvecheck/` | the plugin's easing curves as JSON, and a page that checks the panel's curve editor against them |
 | `src/button_row.h` | Resolve's undocumented button row, used for the Inspector tabs (from Multi Transform) |
 | `packaging/tab-faces/` | the tab buttons' face images, copied into the bundle; `scripts/make-tab-faces.py` draws them |
 | `src/interact/` | viewer overlay: draw-suite wrappers and the curve editor |

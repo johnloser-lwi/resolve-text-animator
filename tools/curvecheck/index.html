@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8">
+<!-- The layout panel's curve editor on its own, with a check that its easing
+     maths (workflow/js/easing.js) matches the plugin's. Make the data, then
+     serve the repo and open this page:
+       build/easingdump | sed '1s/^/window.CPP_EASING = /' > tools/curvecheck/easing-data.js
+       python3 -m http.server 8765   # then http://127.0.0.1:8765/tools/curvecheck/ -->
+<link rel="stylesheet" href="../../workflow/css/style.css">
+<style>body{display:block;overflow:auto;padding:16px;user-select:auto} .col2{display:flex;gap:24px} .pane{width:306px;background:var(--panel);padding:12px} pre{white-space:pre-wrap;color:#ccc}</style>
+</head><body>
+<div class="col2"><div class="pane" id="a"><b>Anim In</b></div><div class="pane" id="b"><b>Anim Out</b></div><div><pre id="log"></pre></div></div>
+<script src="easing-data.js"></script>
+<script src="../../workflow/js/easing.js"></script>
+<script src="../../workflow/js/curve.js"></script>
+<script>
+const log = (s) => { document.getElementById('log').textContent += s + '\n'; };
+// Parity with the plugin
+let worst = 0, where = '';
+for (const c of (window.CPP_EASING || [])) {
+  c.v.forEach((v, i) => { const j = TA_EASING.ease(i / 200, c.type, c.b); const d = Math.abs(j - v); if (d > worst) { worst = d; where = 'type ' + c.type + ' t=' + i / 200 + ' cpp ' + v + ' js ' + j; } });
+}
+if (!window.CPP_EASING) log('No easing-data.js: see the comment at the top of this page.');
+else log('parity: worst difference ' + worst.toExponential(2) + '  (' + where + ')');
+window.writes = [];
+const mk = (id, stage, st) => {
+  const state = st;
+  return new CurveEditor(document.getElementById(id), { stage,
+    get: () => JSON.parse(JSON.stringify(state)),
+    set: (vals, final) => { writes.push([stage, vals, final]);
+      const map = { easing: 'type', outEasing: 'type', springBounce: 'bounce', outSpringBounce: 'bounce' };
+      for (const [k, v] of Object.entries(vals)) { if (map[k] === 'type') state.type = v; else if (map[k] === 'bounce') state.b.bounce = v; else state.b[k.slice(4).toLowerCase()] = v; }
+    } });
+};
+window.edIn = mk('a', 'in', { type: 4, b: { x1: 0.34, y1: 1.56, x2: 0.64, y2: 1, bounce: 0.25 }, duration: 12, fps: 24, progress: 0.4, linked: false, mixed: false, sharedNote: '' });
+window.edOut = mk('b', 'out', { type: 5, b: { x1: 0.34, y1: 1.56, x2: 0.64, y2: 1, bounce: 0.3 }, duration: 18, fps: 24, progress: null, linked: false, mixed: false, sharedNote: '' });
+</script></body></html>

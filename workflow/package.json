@@ -1,0 +1,9 @@
+{
+    "name": "com.johnlwi.textanimator.layout",
+    "version": "0.1.0",
+    "description": "Text Animator Layout - a layout editor for Text Animator titles in DaVinci Resolve",
+    "main": "main.js",
+    "scripts": {
+        "start": "electron ."
+    }
+}

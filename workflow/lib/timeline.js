@@ -1,0 +1,445 @@
+// The timeline side: which clips hold Text Animator nodes, where they sit,
+// rendering frames, and placing new titles.
+const { nativeImage } = require('electron');
+const ta = require('./ta');
+const schema = require('../js/schema');
+const { log } = require('./log');
+
+function listOf(x) {
+    if (!x) return [];
+    if (Array.isArray(x)) return x;
+    if (typeof x === 'object') return Object.keys(x).map((k) => x[k]);
+    return [];
+}
+
+function parseFps(s) {
+    const n = parseFloat(String(s));
+    return Number.isFinite(n) && n > 0 ? n : 24;
+}
+
+// Non-drop timecode; drop-frame timelines are rounded to their nominal rate.
+function tcToFrame(tc, fps) {
+    const m = /^(\d+)[:;](\d+)[:;](\d+)[:;](\d+)$/.exec(String(tc || '').trim());
+    if (!m) return null;
+    const r = Math.round(fps);
+    return ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * r + +m[4];
+}
+function frameToTc(f, fps) {
+    const r = Math.round(fps);
+    const fr = f % r, s = Math.floor(f / r) % 60, mi = Math.floor(f / (r * 60)) % 60, h = Math.floor(f / (r * 3600));
+    return [h, mi, s, fr].map((x) => String(x).padStart(2, '0')).join(':');
+}
+
+class Timeline {
+    constructor(getResolve) {
+        this.getResolve = getResolve;
+        this.items = new Map();   // uid -> TimelineItem
+        this.tools = new Map();   // uid -> [{ name }] Text Animator nodes in comp 1
+        this.described = null;
+    }
+
+    async ctx() {
+        const resolve = await this.getResolve();
+        const pm = await resolve.GetProjectManager();
+        const project = pm && await pm.GetCurrentProject();
+        const tl = project && await project.GetCurrentTimeline();
+        if (!tl) throw new Error('No timeline is open in Resolve.');
+        return { resolve, project, tl };
+    }
+
+    async info() {
+        const { project, tl } = await this.ctx();
+        const fps = parseFps(await tl.GetSetting('timelineFrameRate') || await project.GetSetting('timelineFrameRate'));
+        const start = Number(await tl.GetStartFrame());
+        const tc = await tl.GetCurrentTimecode();
+        return {
+            name: await tl.GetName(),
+            uid: await tl.GetUniqueId(),
+            fps,
+            start,
+            end: Number(await tl.GetEndFrame()),
+            width: Number(await tl.GetSetting('timelineResolutionWidth')) || 1920,
+            height: Number(await tl.GetSetting('timelineResolutionHeight')) || 1080,
+            playhead: tcToFrame(tc, fps) ?? start,
+            tracks: Number(await tl.GetTrackCount('video')),
+        };
+    }
+
+    // The Text Animator nodes in a clip's first comp, cached per clip.
+    async toolsOf(item, uid, fresh) {
+        if (!fresh && this.tools.has(uid)) return this.tools.get(uid);
+        let tools = [];
+        try {
+            if (Number(await item.GetFusionCompCount()) > 0) {
+                const comp = await item.GetFusionCompByIndex(1);
+                if (comp) tools = await ta.listTools(comp);
+            }
+        } catch (e) {
+            log('toolsOf failed', uid, String(e && e.message || e));
+        }
+        this.tools.set(uid, tools);
+        return tools;
+    }
+
+    async describeItem(item, uid) {
+        const [type, track] = listOf(await item.GetTrackTypeAndIndex());
+        return {
+            uid,
+            name: await item.GetName(),
+            track: Number(track),
+            trackType: type,
+            start: Number(await item.GetStart()),
+            end: Number(await item.GetEnd()),
+            leftOffset: Number(await item.GetLeftOffset()),
+        };
+    }
+
+    // Layers: one per Text Animator node in each clip.
+    //   mode 'selection': the clips selected in the timeline
+    //   mode 'playhead': every clip under the frame given
+    //   mode 'uids': the clips with these ids (a refresh)
+    async layers(mode, arg) {
+        const { tl } = await this.ctx();
+        let items = [];
+        if (mode === 'selection') {
+            items = listOf(await tl.GetSelectedClips());
+        } else {
+            const n = Number(await tl.GetTrackCount('video'));
+            for (let t = 1; t <= n; t++) {
+                for (const it of listOf(await tl.GetItemListInTrack('video', t))) {
+                    if (mode === 'playhead') {
+                        const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+                        if (arg >= s && arg < e) items.push(it);
+                    } else if (mode === 'uids') {
+                        if (arg.includes(await it.GetUniqueId())) items.push(it);
+                    }
+                }
+            }
+        }
+        const out = [];
+        for (const it of items) {
+            const uid = await it.GetUniqueId();
+            this.items.set(uid, it);
+            const tools = await this.toolsOf(it, uid, mode !== 'uids');
+            if (!tools.length) continue;
+            const d = await this.describeItem(it, uid);
+            if (d.trackType && d.trackType !== 'video') continue;
+            for (const t of tools) {
+                const comp = await it.GetFusionCompByIndex(1);
+                const values = await ta.read(comp, t.name);
+                out.push(Object.assign({}, d, { key: uid + '#' + t.name, tool: t.name, values }));
+            }
+        }
+        out.sort((a, b) => b.track - a.track || a.start - b.start);
+        return out;
+    }
+
+    // The selected clips' ids, for following Resolve's selection cheaply.
+    async selectionIds() {
+        const { tl } = await this.ctx();
+        const ids = [];
+        for (const it of listOf(await tl.GetSelectedClips())) ids.push(await it.GetUniqueId());
+        return ids.sort();
+    }
+
+    async item(uid) {
+        let it = this.items.get(uid);
+        if (it) return it;
+        await this.layers('uids', [uid]);
+        it = this.items.get(uid);
+        if (!it) throw new Error('That clip is no longer on the timeline.');
+        return it;
+    }
+
+    async comp(uid) {
+        const it = await this.item(uid);
+        const comp = await it.GetFusionCompByIndex(1);
+        if (!comp) throw new Error('The clip has no Fusion comp.');
+        return comp;
+    }
+
+    async describe(uid, tool) {
+        if (this.described) return this.described;
+        this.described = await ta.describe(await this.comp(uid), tool);
+        return this.described;
+    }
+
+    async write(key, values, undo, label) {
+        const [uid, tool] = key.split('#');
+        return ta.write(await this.comp(uid), tool, values, undo, label);
+    }
+
+    async read(key) {
+        const [uid, tool] = key.split('#');
+        return ta.read(await this.comp(uid), tool);
+    }
+
+    async options(key, input) {
+        const [uid, tool] = key.split('#');
+        return ta.options(await this.comp(uid), tool, input);
+    }
+
+    // A frame of the whole timeline (base64), at timeline frame f.
+    async frame(f, maxDimension, format) {
+        const { tl } = await this.ctx();
+        const start = Number(await tl.GetStartFrame()), end = Number(await tl.GetEndFrame());
+        // Past the last clip there is nothing to render; show the last frame.
+        f = Math.max(start, Math.min(end - 1, f));
+        const r = await tl.ExportFrame(f - start, {
+            outputType: 'encodedString', encodedImageFormat: format || 'jpg', maxDimension: maxDimension || 960, quality: 88,
+        });
+        if (!r || !r.success) throw new Error('Resolve could not render the frame: ' + (r && r.error || 'no answer'));
+        return { data: r.data, width: r.width, height: r.height, format: format || 'jpg' };
+    }
+
+    // Where a clip draws anything at frame f, from a render of that clip alone,
+    // as fractions of the frame (x right, y down). Null when nothing shows.
+    async bounds(uid, f, size) {
+        const it = await this.item(uid);
+        const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+        if (f < s || f >= e) return null;
+        const off = f - s + Number(await it.GetLeftOffset());
+        const r = await it.ExportFrame(off, { outputType: 'encodedString', encodedImageFormat: 'png', maxDimension: size || 480 });
+        if (!r || !r.success) return null;
+        const img = nativeImage.createFromBuffer(Buffer.from(r.data, 'base64'));
+        const { width: w, height: h } = img.getSize();
+        const px = img.toBitmap();
+        let x1 = w, y1 = h, x2 = -1, y2 = -1;
+        for (let y = 0; y < h; y++) {
+            const row = y * w * 4;
+            for (let x = 0; x < w; x++) {
+                const i = row + x * 4;
+                if (px[i] > 10 || px[i + 1] > 10 || px[i + 2] > 10) {
+                    if (x < x1) x1 = x;
+                    if (x > x2) x2 = x;
+                    if (y < y1) y1 = y;
+                    if (y > y2) y2 = y;
+                }
+            }
+        }
+        if (x2 < 0) return null;
+        return { x1: x1 / w, y1: y1 / h, x2: (x2 + 1) / w, y2: (y2 + 1) / h };
+    }
+
+    // Frames of several clips, each rendered alone and laid over the others
+    // (lighten), on black: a layout's preview without the footage under it.
+    // Returns JPEG data URLs, one per timeline frame asked for.
+    async composite(uids, frames, size) {
+        const { tl } = await this.ctx();
+        const W = size || 400;
+        const H = Math.round(W * Number(await tl.GetSetting('timelineResolutionHeight') || 1080) / Number(await tl.GetSetting('timelineResolutionWidth') || 1920));
+        const clips = [];
+        for (const u of uids) {
+            const it = await this.item(u);
+            clips.push({ it, s: Number(await it.GetStart()), e: Number(await it.GetEnd()), lo: Number(await it.GetLeftOffset()) });
+        }
+        const out = [];
+        for (const f of frames) {
+            const acc = Buffer.alloc(W * H * 4);
+            for (let i = 3; i < acc.length; i += 4) acc[i] = 255;
+            for (const c of clips) {
+                if (f < c.s || f >= c.e) continue;
+                const r = await c.it.ExportFrame(f - c.s + c.lo, { outputType: 'encodedString', encodedImageFormat: 'png', maxDimension: W });
+                if (!r || !r.success) continue;
+                let img = nativeImage.createFromBuffer(Buffer.from(r.data, 'base64'));
+                const sz = img.getSize();
+                if (sz.width !== W || sz.height !== H) img = img.resize({ width: W, height: H, quality: 'good' });
+                const px = img.toBitmap();
+                for (let i = 0; i < acc.length; i++) if (px[i] > acc[i]) acc[i] = px[i];
+            }
+            out.push('data:image/jpeg;base64,' + nativeImage.createFromBitmap(acc, { width: W, height: H }).toJPEG(82).toString('base64'));
+        }
+        return out;
+    }
+
+    // A layout reference: the frame at `f` without any Text Animator title --
+    // the footage and other clips under the titles, each rendered alone and
+    // laid over each other (lighten). Null when there is nothing but titles.
+    async reference(f, size) {
+        const { tl } = await this.ctx();
+        const start = Number(await tl.GetStartFrame()), end = Number(await tl.GetEndFrame());
+        f = Math.max(start, Math.min(end - 1, Math.round(f)));
+        const uids = [];
+        const n = Number(await tl.GetTrackCount('video'));
+        for (let t = 1; t <= n; t++) {
+            if (!(await tl.GetIsTrackEnabled('video', t))) continue;
+            for (const it of listOf(await tl.GetItemListInTrack('video', t))) {
+                const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+                if (f < s || f >= e) continue;
+                const uid = await it.GetUniqueId();
+                this.items.set(uid, it);
+                if ((await this.toolsOf(it, uid, false)).length) continue;   // a title of ours
+                uids.push(uid);
+            }
+        }
+        if (!uids.length) return { frame: f, data: null };
+        const [data] = await this.composite(uids, [f], size || 1280);
+        return { frame: f, data };
+    }
+
+    // The audio clips under [from, to): their media files and where in them
+    // each clip starts, so the panel can play the sound alongside its frames.
+    // Raw files only: no Fairlight effects, clip volume or retiming.
+    async audioClips(from, to) {
+        const { tl } = await this.ctx();
+        const out = [];
+        const n = Number(await tl.GetTrackCount('audio'));
+        for (let t = 1; t <= n; t++) {
+            if (!(await tl.GetIsTrackEnabled('audio', t))) continue;
+            for (const it of listOf(await tl.GetItemListInTrack('audio', t))) {
+                const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+                if (e <= from || s >= to) continue;
+                const mpi = await it.GetMediaPoolItem();
+                if (!mpi) continue;
+                const file = await mpi.GetClipProperty('File Path');
+                if (!file) continue;
+                out.push({ track: t, file, start: s, end: e, sourceTime: Number(await it.GetSourceStartTime()) || 0 });
+            }
+        }
+        return out;
+    }
+
+    // Where the timeline has something besides our titles: [[start, end), ...]
+    // of every enabled video clip that is not a Text Animator title. The
+    // reference only stands in where there is none.
+    async footageSpans() {
+        const { tl } = await this.ctx();
+        const spans = [];
+        const n = Number(await tl.GetTrackCount('video'));
+        for (let t = 1; t <= n; t++) {
+            if (!(await tl.GetIsTrackEnabled('video', t))) continue;
+            for (const it of listOf(await tl.GetItemListInTrack('video', t))) {
+                const uid = await it.GetUniqueId();
+                this.items.set(uid, it);
+                if ((await this.toolsOf(it, uid, false)).length) continue;
+                spans.push([Number(await it.GetStart()), Number(await it.GetEnd())]);
+            }
+        }
+        return spans;
+    }
+
+    async trackFree(tl, track, start, end, ignoreUid) {
+        for (const it of listOf(await tl.GetItemListInTrack('video', track))) {
+            if (ignoreUid && await it.GetUniqueId() === ignoreUid) continue;
+            const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+            if (s < end && e > start) return false;
+        }
+        return true;
+    }
+
+    // The lowest track from `from` up that is free over [start, end); adds a
+    // track when none is.
+    async freeTrack(tl, from, start, end, ignoreUid) {
+        const n = Number(await tl.GetTrackCount('video'));
+        for (let t = Math.max(1, from); t <= n; t++) if (await this.trackFree(tl, t, start, end, ignoreUid)) return t;
+        await tl.AddTrack('video');
+        return n + 1;
+    }
+
+    // A new Text Animator Title over [start, start + length), on the lowest
+    // free track from `fromTrack` up. Inserted past the end of the timeline by
+    // In/Out marks (so nothing ripples), then moved into place; the user's
+    // marks and playhead are put back.
+    async addTitle(start, length, fromTrack) {
+        const { tl } = await this.ctx();
+        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
+        const tlStart = Number(await tl.GetStartFrame());
+        const tcBefore = await tl.GetCurrentTimecode();
+        const marks = await tl.GetMarkInOut();
+        const end = Number(await tl.GetEndFrame());
+        const track = await this.freeTrack(tl, fromTrack || 2, start, start + length);
+        let item = null;
+        try {
+            await tl.SetMarkInOut(end - tlStart, end - tlStart + length - 1, 'all');
+            item = await tl.InsertFusionTitleIntoTimeline(schema.TITLE_NAME);
+        } finally {
+            await tl.ClearMarkInOut('all');
+            const mv = marks && marks.video, ma = marks && marks.audio;
+            if (mv && mv.in !== undefined && mv.out !== undefined) await tl.SetMarkInOut(mv.in, mv.out, 'video');
+            if (ma && ma.in !== undefined && ma.out !== undefined) await tl.SetMarkInOut(ma.in, ma.out, 'audio');
+            if (tcBefore) await tl.SetCurrentTimecode(tcBefore);
+        }
+        if (!item) throw new Error('Resolve would not insert a "' + schema.TITLE_NAME + '". Is the title installed in Fusion Titles?');
+        const moved = await item.SetPosition({ trackIndex: track, startFrame: start });
+        if (!moved) {
+            await tl.DeleteClips([item], false);
+            throw new Error('Could not move the new title to V' + track + ' at ' + frameToTc(start, fps) + '.');
+        }
+        const uid = await item.GetUniqueId();
+        this.items.set(uid, item);
+        this.tools.delete(uid);
+        return uid;
+    }
+
+    // Moves a clip (start frame and/or track). A track that is taken over the
+    // new span is refused rather than overwritten.
+    async move(uid, startFrame, track) {
+        const { tl } = await this.ctx();
+        const it = await this.item(uid);
+        const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+        const [, curTrack] = listOf(await it.GetTrackTypeAndIndex());
+        const ns = startFrame ?? s, nt = track ?? Number(curTrack);
+        if (nt > Number(await tl.GetTrackCount('video'))) await tl.AddTrack('video');
+        if (!(await this.trackFree(tl, nt, ns, ns + (e - s), uid))) throw new Error('V' + nt + ' is taken there.');
+        const ok = await it.SetPosition({ trackIndex: nt, startFrame: ns });
+        if (!ok) throw new Error('Resolve refused the move.');
+        return true;
+    }
+
+    // Changes a clip's length from its end.
+    async setLength(uid, length) {
+        const { tl } = await this.ctx();
+        const it = await this.item(uid);
+        const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+        const [, track] = listOf(await it.GetTrackTypeAndIndex());
+        if (length > e - s && !(await this.trackFree(tl, Number(track), e, s + length, uid))) throw new Error('Something is in the way on V' + track + '.');
+        const right = Number(await it.GetRightOffset());
+        const ok = await it.SetRightOffset(right - (length - (e - s)));
+        if (!ok) throw new Error('Resolve refused the new length.');
+        return true;
+    }
+
+    // A new start with the end where it is: Resolve's scripting cannot trim a
+    // clip's head, so the clip moves and its length makes up the difference.
+    // Longer: move first (into the free space on the left), then lengthen back
+    // over its own old span. Shorter: shorten first, then move.
+    async trimStart(uid, newStart) {
+        const it = await this.item(uid);
+        const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+        newStart = Math.round(Math.min(newStart, e - 1));
+        if (newStart === s) return true;
+        if (newStart < s) {
+            await this.move(uid, newStart);
+            await this.setLength(uid, e - newStart);
+        } else {
+            await this.setLength(uid, e - newStart);
+            await this.move(uid, newStart);
+        }
+        return true;
+    }
+
+    async remove(uids) {
+        const { tl } = await this.ctx();
+        const items = [];
+        for (const u of uids) { try { items.push(await this.item(u)); } catch {} }
+        if (!items.length) return false;
+        const ok = await tl.DeleteClips(items, false);
+        for (const u of uids) { this.items.delete(u); this.tools.delete(u); }
+        return ok;
+    }
+
+    // Resolve's playhead, as an absolute timeline frame.
+    async playheadFrame() {
+        const { tl } = await this.ctx();
+        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
+        return tcToFrame(await tl.GetCurrentTimecode(), fps);
+    }
+
+    async setPlayhead(f) {
+        const { tl } = await this.ctx();
+        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
+        return tl.SetCurrentTimecode(frameToTc(f, fps));
+    }
+}
+
+module.exports = { Timeline, tcToFrame, frameToTc, listOf };

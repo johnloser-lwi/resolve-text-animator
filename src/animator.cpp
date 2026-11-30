@@ -259,7 +259,8 @@ GroupTransform settledPose() {
 GroupTransform poseAt(float e, const StageSettings& p) {
   GroupTransform t;
   t.visible = true;
-  t.opacity = std::min(1.0f, std::max(0.0f, e));
+  // Without Fade the window alone decides: whatever is drawn is opaque.
+  t.opacity = p.fade ? std::min(1.0f, std::max(0.0f, e)) : 1.0f;
   t.scale = float(p.startScale + (1.0 - p.startScale) * e);
   if (std::fabs(t.scale) < 1e-4f) t.scale = 1e-4f;
 

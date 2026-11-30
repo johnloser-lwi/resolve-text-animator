@@ -139,6 +139,7 @@ the user sees their values in the Inspector.
 | `enableIn` | bool | 1 | | Animate on. |
 | `groupMode` | choice | 1 | 0 Character, 1 Word, 2 Line, 3 Object | What moves as one unit. |
 | `animation` | choice | 1 | 0 Fade, 1 Slide + Fade | Fade only, or slide in while fading. |
+| `fadeIn` | bool | 1 | | Fade with the movement. 0: each unit pops on fully opaque, still sliding / scaling / blurring as set (a hard typewriter: `groupMode` 0, `duration` 1, `fadeIn` 0). Titles made before this existed have no such input and fade. |
 | `startTime` | double | 0 | frames | Frames from the clip's first frame before the first unit starts. |
 | `duration` | double | 12 | 0.01+, usually 4-30 | Frames one unit takes. |
 | `stagger` | double | 2 | 0+, usually 0-10, fractions fine | Frames between one unit starting and the next. 0 = all at once. |
@@ -166,6 +167,7 @@ Units are counted in reading order. The entrance lasts
 | `outOffset` | double | 0 | frames | Frames before the clip's END by which the exit has finished. |
 | `outGroupMode` | choice | 1 | as groupMode | Unlinked only. |
 | `outAnimation` | choice | 1 | 0 Fade, 1 Slide + Fade | Unlinked only. |
+| `outFade` | bool | 1 | | Unlinked only. 0: units stay opaque until they are gone. |
 | `outDuration` | double | 12 | frames | Per unit. Used linked too. |
 | `outStagger` | double | 2 | frames | Between units. Used linked too. |
 | `outSlideDistance` | double | 4 | | Unlinked only. |

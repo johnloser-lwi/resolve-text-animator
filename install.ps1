@@ -156,6 +156,24 @@ try {
     New-Item -ItemType Directory -Force -Path $titles | Out-Null
     Copy-Item (Join-Path $repo "fusion\Text Animator Title.setting") -Destination $titles -Force -ErrorAction Stop
     Write-Ok "Installed: $(Join-Path $titles 'Text Animator Title.setting')"
+
+    # The layout panel: a Workflow Integration (Resolve Studio), listed under
+    # Workspace > Workflow Integrations. Its bridge to Resolve,
+    # WorkflowIntegration.node, is Blackmagic's and is copied from Resolve's own
+    # developer examples.
+    $wfRoot = Join-Path $env:PROGRAMDATA "Blackmagic Design\DaVinci Resolve\Support"
+    $wfDest = Join-Path $wfRoot "Workflow Integration Plugins\Text Animator Layout"
+    $wfNode = Join-Path $wfRoot "Developer\Workflow Integrations\Examples\SamplePlugin\WorkflowIntegration.node"
+    Write-Step "Installing the Text Animator Layout panel"
+    if (-not (Test-Path $wfNode)) {
+        Write-Host "    Skipped: $wfNode is missing (it comes with DaVinci Resolve Studio)." -ForegroundColor Yellow
+    } else {
+        if (Test-Path $wfDest) { Remove-Item (Join-Path $wfDest '*') -Recurse -Force -ErrorAction Stop }
+        New-Item -ItemType Directory -Force -Path $wfDest | Out-Null
+        Copy-Item (Join-Path $repo 'workflow\*') -Destination $wfDest -Recurse -Force -ErrorAction Stop
+        Copy-Item $wfNode -Destination (Join-Path $wfDest 'WorkflowIntegration.node') -Force -ErrorAction Stop
+        Write-Ok "Installed: $wfDest"
+    }
     Write-Host ""
     Write-Host "Installed successfully." -ForegroundColor Green
     Write-Host ""
@@ -165,6 +183,7 @@ try {
     Write-Host "  3. Apply OpenFX > Filters > Text > 'Text Animator' to the Text+ clip."
     Write-Host "  4. Turn on 'Show Detection' first to confirm the words are found."
     Write-Host "  Or: Effects > Titles > Text Animator Title, a title that sets its own text."
+    Write-Host "  Lay out several titles at once: Workspace > Workflow Integrations > Text Animator Layout."
 
     $exitCode = 0
 }

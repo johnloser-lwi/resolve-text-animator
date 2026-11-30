@@ -5,6 +5,7 @@
 #   ./install.sh            install the last build
 #   ./install.sh --build    build first
 #   ./install.sh --force    quit DaVinci Resolve first instead of just warning
+#   ./install.sh --panel    install only the Text Animator Layout panel
 #
 # Resolve scans for OFX plugins only at launch, so it must be restarted after
 # installing. Writing to /Library needs administrator rights; sudo asks for
@@ -14,11 +15,13 @@ set -euo pipefail
 DEST="/Library/OFX/Plugins"
 BUILD=0
 FORCE=0
+PANEL_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --build) BUILD=1 ;;
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    --panel) PANEL_ONLY=1 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -30,6 +33,34 @@ payload="$bundle/Contents/MacOS/TextAnimator.ofx"
 step() { printf '\033[36m==> %s\033[0m\n' "$*"; }
 ok()   { printf '\033[32m    %s\033[0m\n' "$*"; }
 die()  { printf '\n\033[31mINSTALL FAILED\n%s\033[0m\n' "$*" >&2; exit 1; }
+
+install_panel() {
+  # The layout panel: a Workflow Integration (Resolve Studio), listed under
+  # Workspace > Workflow Integrations. Its bridge to Resolve, WorkflowIntegration.node,
+  # is Blackmagic's and is copied from Resolve's own developer examples.
+  wfroot="/Library/Application Support/Blackmagic Design/DaVinci Resolve"
+  wfdest="$wfroot/Workflow Integration Plugins/Text Animator Layout"
+  wfnode="$wfroot/Developer/Workflow Integrations/Examples/SamplePlugin/WorkflowIntegration.node"
+  step "Installing the Text Animator Layout panel"
+  if [ ! -f "$wfnode" ]; then
+    printf '\033[33m    Skipped: %s is missing (it comes with DaVinci Resolve Studio).\033[0m\n' "$wfnode"
+  else
+    WSUDO=""
+    wfparent="$(dirname "$wfdest")"
+    if [ -e "$wfparent" ]; then [ -w "$wfparent" ] || WSUDO="sudo"; else [ -w "$wfroot" ] || WSUDO="sudo"; fi
+    $WSUDO mkdir -p "$wfdest"
+    # Replace the panel's files, keeping nothing stale; its data lives elsewhere.
+    for f in "$wfdest"/*; do [ -e "$f" ] && $WSUDO rm -rf "$f"; done
+    $WSUDO ditto "$repo/workflow" "$wfdest"
+    $WSUDO cp "$wfnode" "$wfdest/WorkflowIntegration.node"
+    ok "Installed: $wfdest"
+  fi
+}
+
+# --panel: the layout panel alone (no administrator rights, Resolve can stay
+# open: it reads the panel's files when the panel is opened). build.sh runs
+# this after every build.
+if [ "$PANEL_ONLY" = 1 ]; then install_panel; exit 0; fi
 
 # Built as you, never under sudo: a root-owned build/ makes every later build fail.
 if [ "$BUILD" = 1 ]; then
@@ -98,6 +129,8 @@ step "Installing the Text Animator Title to Fusion Titles"
 mkdir -p "$titles"
 cp "$repo/fusion/Text Animator Title.setting" "$titles/" || die "Could not copy the title to $titles"
 ok "Installed: $titles/Text Animator Title.setting"
+
+install_panel
 echo
 printf '\033[32mInstalled successfully.\033[0m\n'
 echo
@@ -107,3 +140,4 @@ echo "  2. Put a Text+ on its own track over any clip."
 echo "  3. Apply OpenFX > Filters > Text > 'Text Animator' to the Text+ clip."
 echo "  4. Turn on 'Show Detection' first to confirm the words are found."
 echo "  Or: Effects > Titles > Text Animator Title, a title that sets its own text."
+echo "  Lay out several titles at once: Workspace > Workflow Integrations > Text Animator Layout."

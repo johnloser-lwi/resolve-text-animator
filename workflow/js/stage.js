@@ -1,0 +1,710 @@
+// The stage: Resolve's own render of the frame, with the layers' boxes over
+// it to select, drag, snap and align.
+/* global App, $, Sound, Inspector */
+const Stage = {
+    cache: new Map(),       // `${gen}:${frame}:${size}` -> data URL
+    inflight: false,
+    dirty: false,
+    shown: null,            // { frame, gen }
+    rect: { x: 0, y: 0, w: 1, h: 1 },
+    drag: null,
+    guides: [],
+    playing: false,
+    boundsJob: 0,
+
+    init() {
+        this.wrap = $('stageWrap');
+        this.img = $('frameImg');
+        this.canvas = $('overlay');
+        this.ctx = this.canvas.getContext('2d');
+        new ResizeObserver(() => { this.layout(); this.request(); }).observe(this.wrap);
+        this.canvas.addEventListener('pointerdown', (e) => this.down(e));
+        this.canvas.addEventListener('pointermove', (e) => this.move(e));
+        this.canvas.addEventListener('pointerup', (e) => this.up(e));
+        this.canvas.addEventListener('dblclick', (e) => this.dbl(e));
+        for (const id of ['safe', 'boxes']) $(id).addEventListener('change', () => this.draw());
+        document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => this.align(b.dataset.align)));
+        App.on('frame', () => this.request());
+        App.on('values', () => this.draw());
+        App.on('selection', () => this.draw());
+        App.on('layers', () => { this.layout(); this.request(); });
+    },
+
+    layout() {
+        const W = this.wrap.clientWidth, H = this.wrap.clientHeight;
+        const aspect = App.info ? App.info.width / App.info.height : 16 / 9;
+        const pad = 16;
+        let w = W - pad * 2, h = w / aspect;
+        if (h > H - pad * 2) { h = H - pad * 2; w = h * aspect; }
+        this.rect = { x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w: Math.round(w), h: Math.round(h) };
+        for (const el of [this.img, $('refImg')]) Object.assign(el.style, { left: this.rect.x + 'px', top: this.rect.y + 'px', width: this.rect.w + 'px', height: this.rect.h + 'px' });
+        const dpr = window.devicePixelRatio || 1;
+        this.canvas.width = Math.round(W * dpr);
+        this.canvas.height = Math.round(H * dpr);
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        // With a reference to design against, the hint would be in the way.
+        $('stageEmpty').classList.toggle('hidden', App.layers.length > 0 || !!App.reference);
+        this.draw();
+    },
+
+    size() {
+        const dpr = window.devicePixelRatio || 1;
+        return Math.min(1920, Math.max(320, Math.ceil(this.rect.w * dpr / 64) * 64));
+    },
+
+    // Fetches the panel's frame from Resolve; a request while one is out is
+    // folded into the next.
+    async request() {
+        if (!App.info || this.playing) return;
+        if (this.inflight) { this.dirty = true; return; }
+        const f = App.frame, g = App.gen, size = this.size();
+        if (this.cache.has(this.key(f, size))) {
+            this.show(this.cache.get(this.key(f, size)), f, g);
+            this.updateBounds();
+            return;
+        }
+        this.inflight = true;
+        try {
+            const url = await this.frameUrl(f, size);
+            if (f === App.frame) this.show(url, f, g);
+        } catch (e) {
+            App.status(e.message, true);
+        }
+        this.inflight = false;
+        if (this.dirty || f !== App.frame || g !== App.gen) { this.dirty = false; this.request(); } else this.updateBounds();
+    },
+
+    remember(k, url) {
+        this.cache.set(k, url);
+        if (this.cache.size > 600) this.cache.delete(this.cache.keys().next().value);
+    },
+
+    show(url, frame, gen) {
+        this.img.src = url;
+        this.shown = { frame, gen };
+    },
+
+    // The layers' boxes at the panel's frame, from renders of each clip alone.
+    // A layer that shows nothing there gets its box from where it has settled,
+    // drawn dashed.
+    async updateBounds() {
+        if (this.drag || this.playing) return;
+        const job = ++this.boundsJob, f = App.frame, g = App.gen;
+        const order = [...App.layers].sort((a, b) => (App.selected.has(b.key) ? 1 : 0) - (App.selected.has(a.key) ? 1 : 0));
+        for (const l of order) {
+            if (job !== this.boundsJob) return;
+            let b = null, est = false;
+            try {
+                b = await App.call('bounds', { uid: l.uid, frame: f });
+                if (!b) {
+                    const sf = App.settledFrame([l]);
+                    if (sf !== f) b = await App.call('bounds', { uid: l.uid, frame: sf });
+                    est = true;
+                }
+            } catch (e) { /* the box is a convenience */ }
+            if (job !== this.boundsJob || g !== App.gen || f !== App.frame) return;
+            App.bounds.set(l.key, b ? Object.assign(b, { estimated: est }) : null);
+            this.draw();
+        }
+    },
+
+    // A box for a layer, even without a render: around its centre.
+    box(l) {
+        const b = App.bounds.get(l.key);
+        if (b) return b;
+        const c = l.values.textCenter || [0.5, 0.5];
+        const hh = (l.values.textSize || 0.1) * 0.6, hw = Math.min(0.45, hh * 2.5 * (App.info ? App.info.height / App.info.width : 0.5625) * Math.max(4, App.label(l).length) / 4);
+        return { x1: c[0] - hw, x2: c[0] + hw, y1: 1 - c[1] - hh, y2: 1 - c[1] + hh, estimated: true };
+    },
+
+    toFrac(e) {
+        const r = this.canvas.getBoundingClientRect();
+        return { x: (e.clientX - r.left - this.rect.x) / this.rect.w, y: (e.clientY - r.top - this.rect.y) / this.rect.h };
+    },
+
+    hit(p) {
+        const pad = 6 / this.rect.w;
+        const byTop = [...App.layers].sort((a, b) => b.track - a.track);
+        // Selected layers first, so a click inside a selection drags it.
+        for (const pass of [true, false]) {
+            for (const l of byTop) {
+                if (App.selected.has(l.key) !== pass) continue;
+                const b = this.box(l);
+                if (p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad) return l;
+            }
+        }
+        return null;
+    },
+
+    down(e) {
+        if (!App.layers.length || e.button !== 0) return;
+        this.canvas.setPointerCapture(e.pointerId);
+        const p = this.toFrac(e);
+        const corner = this.handleAt(p);
+        if (corner) {
+            const sel = App.selectedLayers();
+            const u = this.union(sel);
+            const c0 = { x: corner.x, y: corner.y };
+            this.drag = {
+                kind: 'scale', p0: p, moved: false, corner: c0, union: u,
+                fromCentre: e.altKey,
+                origin: new Map(sel.map((s) => [s.key, {
+                    center: (s.values.textCenter || [0.5, 0.5]).slice(),
+                    size: s.values.textSize || 0.1,
+                    wrap: s.values.textWrap || 0,
+                }])),
+                boxes: new Map(sel.map((s) => [s.key, Object.assign({}, this.box(s))])),
+                s: 1, begun: false, inflight: false, pending: false, final: false,
+            };
+            return;
+        }
+        const l = this.hit(p);
+        const add = e.shiftKey || e.metaKey;
+        if (l) {
+            if (add) App.select([l.key], 'toggle');
+            else if (!App.selected.has(l.key)) App.select([l.key]);
+            const sel = App.selectedLayers();
+            if (!sel.length) return;
+            this.drag = {
+                kind: 'move', p0: p, moved: false, axis: null, hitKey: l.key, add,
+                origin: new Map(sel.map((s) => [s.key, (s.values.textCenter || [0.5, 0.5]).slice()])),
+                boxes: new Map(sel.map((s) => [s.key, Object.assign({}, this.box(s))])),
+                dx: 0, dy: 0, begun: false, inflight: false, pending: false, final: false,
+            };
+        } else {
+            this.drag = { kind: 'marquee', p0: p, p1: p, add, base: new Set(App.selected) };
+        }
+    },
+
+    move(e) {
+        const d = this.drag;
+        if (!d || d.released) {
+            const q = this.toFrac(e);
+            const h = App.layers.length ? this.handleAt(q) : null;
+            const l = !h && App.layers.length ? this.hit(q) : null;
+            this.canvas.style.cursor = h ? h.cursor : l ? 'move' : 'default';
+            return;
+        }
+        const p = this.toFrac(e);
+        if (d.kind === 'scale') { this.scaleMove(d, p, e.altKey, e.metaKey || e.ctrlKey); return; }
+        if (d.kind === 'marquee') {
+            d.p1 = p;
+            const x1 = Math.min(d.p0.x, p.x), x2 = Math.max(d.p0.x, p.x), y1 = Math.min(d.p0.y, p.y), y2 = Math.max(d.p0.y, p.y);
+            const inside = App.layers.filter((l) => { const b = this.box(l); return b.x2 >= x1 && b.x1 <= x2 && b.y2 >= y1 && b.y1 <= y2; }).map((l) => l.key);
+            App.selected = new Set(d.add ? [...d.base, ...inside] : inside);
+            App.emit('selection');
+            return;
+        }
+        let dx = p.x - d.p0.x, dy = p.y - d.p0.y;
+        if (!d.moved && Math.hypot(dx * this.rect.w, dy * this.rect.h) < 3) return;
+        d.moved = true;
+        if (e.shiftKey) {
+            if (!d.axis) d.axis = Math.abs(dx * this.rect.w) > Math.abs(dy * this.rect.h) ? 'x' : 'y';
+            if (d.axis === 'x') dy = 0; else dx = 0;
+        } else d.axis = null;
+        [dx, dy] = this.snap(d, dx, dy, e.altKey);
+        d.dx = dx; d.dy = dy;
+        for (const [k, c] of d.origin) {
+            const l = App.layer(k);
+            if (l) l.values.textCenter = [c[0] + dx, c[1] - dy];
+            const b = d.boxes.get(k);
+            App.bounds.set(k, { x1: b.x1 + dx, x2: b.x2 + dx, y1: b.y1 + dy, y2: b.y2 + dy, estimated: b.estimated });
+        }
+        App.emit('values');
+        this.dragWrite(false);
+    },
+
+    up(e) {
+        const d = this.drag;
+        if (!d || d.released) return;
+        if (d.kind === 'marquee') {
+            if (Math.abs(d.p1.x - d.p0.x) * this.rect.w < 3 && Math.abs(d.p1.y - d.p0.y) * this.rect.h < 3 && !d.add) App.select([]);
+            this.drag = null;
+            this.draw();
+            return;
+        }
+        this.guides = [];
+        d.released = true;
+        if (d.moved) this.dragWrite(true);
+        else {
+            // A click (no drag) on one of several selected layers picks it alone.
+            this.drag = null;
+            if (d.kind === 'move' && !d.add && App.selected.size > 1) App.select([d.hitKey]);
+        }
+        this.draw();
+    },
+
+    dbl(e) {
+        const l = this.hit(this.toFrac(e));
+        if (l) this.editText(l);
+    },
+
+    // Editing a layer's text where it is: a box over the title, its text
+    // selected. Enter keeps it (Shift+Enter is a new line), Esc drops it,
+    // clicking away keeps it. One undo step.
+    editText(l) {
+        if (this.editor) this.editor.done(true);
+        if (this.playing) this.playing = false;
+        App.select([l.key]);
+        const b = this.box(l), r = this.rect;
+        const ta = document.createElement('textarea');
+        ta.className = 'inlineEdit';
+        ta.value = String(l.values.textString || '');
+        ta.spellcheck = false;
+        const px = Math.max(12, Math.min(40, (l.values.textSize || 0.1) * r.h * 0.8));
+        const w = Math.max(160, (b.x2 - b.x1) * r.w + 24), lines = Math.max(1, ta.value.split('\n').length);
+        const cx = r.x + (b.x1 + b.x2) / 2 * r.w, cy = r.y + (b.y1 + b.y2) / 2 * r.h;
+        Object.assign(ta.style, {
+            left: Math.max(4, Math.min(this.wrap.clientWidth - w - 4, cx - w / 2)) + 'px',
+            top: Math.max(4, cy - (lines * px * 1.3 + 12) / 2) + 'px',
+            width: w + 'px', height: (lines * px * 1.3 + 12) + 'px',
+            fontSize: px + 'px',
+            fontFamily: '"' + (l.values.fontFamily || 'Helvetica Neue') + '", -apple-system, sans-serif',
+            fontWeight: /bold|black|heavy/i.test(l.values.fontStyle || '') ? '700' : '400',
+            textAlign: ['left', 'center', 'right'][l.values.textJustify ?? 1] || 'center',
+        });
+        const grow = () => { ta.style.height = 'auto'; ta.style.height = (ta.scrollHeight + 2) + 'px'; };
+        let closed = false;
+        const done = (keep) => {
+            if (closed) return;
+            closed = true;
+            this.editor = null;
+            const v = ta.value;
+            ta.remove();
+            if (keep && v !== String(l.values.textString || '')) App.edit({ textString: v }, { keys: [l.key], label: 'Edit text' });
+        };
+        ta.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape') { e.preventDefault(); done(false); }
+            else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); }
+        });
+        ta.addEventListener('input', grow);
+        ta.addEventListener('blur', () => done(true));
+        this.wrap.appendChild(ta);
+        grow();
+        ta.focus();
+        ta.select();
+        this.editor = { el: ta, done, key: l.key };
+    },
+
+    // Writes the dragged centres: one undo step for the whole drag, one write
+    // in flight, the latest position wins.
+    dragWrite(final) {
+        const d = this.drag;
+        if (!d) return;
+        if (d.inflight) { d.pending = true; if (final) d.final = true; return; }
+        const undo = !d.begun ? (final ? 'both' : 'begin') : (final ? 'end' : 'none');
+        d.begun = true;
+        d.inflight = true;
+        const perKey = d.kind === 'scale' ? this.scaleValues(d) : {};
+        if (d.kind !== 'scale') for (const [k, c] of d.origin) perKey[k] = { textCenter: [c[0] + d.dx, c[1] - d.dy] };
+        const before = {};
+        for (const [k, o] of d.origin) {
+            before[k] = d.kind === 'scale' ? { textSize: o.size, textCenter: o.center.slice(), textWrap: o.wrap } : { textCenter: o.slice() };
+        }
+        App.edit(null, { perKey, undo, before, label: d.kind === 'scale' ? 'Scale text' : 'Move text' }).then(() => {
+            d.inflight = false;
+            if (final) { if (this.drag === d) this.drag = null; this.updateBounds(); return; }
+            if (d.pending) { d.pending = false; const f = d.final; d.final = false; this.dragWrite(f); }
+        });
+    },
+
+    // The box around several layers.
+    union(layers) {
+        let u = null;
+        for (const l of layers) {
+            const b = this.box(l);
+            u = u ? { x1: Math.min(u.x1, b.x1), x2: Math.max(u.x2, b.x2), y1: Math.min(u.y1, b.y1), y2: Math.max(u.y2, b.y2) } : { x1: b.x1, x2: b.x2, y1: b.y1, y2: b.y2 };
+        }
+        return u;
+    },
+
+    // The selection's corner handles, in frame fractions (y down), each with
+    // the corner opposite it.
+    handles() {
+        const sel = App.selectedLayers();
+        if (!sel.length) return [];
+        const u = this.union(sel);
+        const px = 3.5 / this.rect.w, py = 3.5 / this.rect.h;
+        const x1 = u.x1 - px, x2 = u.x2 + px, y1 = u.y1 - py, y2 = u.y2 + py;
+        return [
+            { x: x1, y: y1, ox: x2, oy: y2, cursor: 'nwse-resize' },
+            { x: x2, y: y1, ox: x1, oy: y2, cursor: 'nesw-resize' },
+            { x: x1, y: y2, ox: x2, oy: y1, cursor: 'nesw-resize' },
+            { x: x2, y: y2, ox: x1, oy: y1, cursor: 'nwse-resize' },
+        ];
+    },
+
+    handleAt(p) {
+        const rx = 7 / this.rect.w, ry = 7 / this.rect.h;
+        return this.handles().find((h) => Math.abs(p.x - h.x) <= rx && Math.abs(p.y - h.y) <= ry) || null;
+    },
+
+    // Scaling: the corner follows the pointer along the box's diagonal, the
+    // opposite corner stays put (Alt: the centre stays put). Text size, the
+    // centres' distances from that point and any wrap width all scale by the
+    // same factor, so a group of layers scales as one.
+    scaleMove(d, p, alt, off) {
+        const u = d.union;
+        const fixed = alt ? { x: (u.x1 + u.x2) / 2, y: (u.y1 + u.y2) / 2 } : this.oppositeOf(d.corner, u);
+        // Pixels, so the diagonal means the same on a wide frame.
+        const W = this.rect.w, H = this.rect.h;
+        const vx = (d.corner.x - fixed.x) * W, vy = (d.corner.y - fixed.y) * H;
+        const qx = (p.x - fixed.x) * W, qy = (p.y - fixed.y) * H;
+        const len2 = vx * vx + vy * vy;
+        let s = len2 > 0 ? (qx * vx + qy * vy) / len2 : 1;
+        s = Math.max(0.05, Math.min(20, s));
+        if (!d.moved && Math.abs(s - 1) < 0.005) return;
+        s = this.snapScale(d, fixed, s, off);
+        d.moved = true;
+        d.s = s;
+        d.fixed = fixed;
+        for (const [k, o] of d.origin) {
+            const l = App.layer(k);
+            const v = this.scaledValues(o, fixed, s);
+            if (l) Object.assign(l.values, v);
+            const b = d.boxes.get(k);
+            App.bounds.set(k, {
+                x1: fixed.x + (b.x1 - fixed.x) * s, x2: fixed.x + (b.x2 - fixed.x) * s,
+                y1: fixed.y + (b.y1 - fixed.y) * s, y2: fixed.y + (b.y2 - fixed.y) * s, estimated: b.estimated,
+            });
+        }
+        App.emit('values');
+        this.dragWrite(false);
+    },
+
+    oppositeOf(corner, u) {
+        return { x: Math.abs(corner.x - u.x1) < Math.abs(corner.x - u.x2) ? u.x2 : u.x1, y: Math.abs(corner.y - u.y1) < Math.abs(corner.y - u.y2) ? u.y2 : u.y1 };
+    },
+
+    scaledValues(o, fixed, s) {
+        // textCenter is y up; fixed is y down.
+        const cx = fixed.x + (o.center[0] - fixed.x) * s;
+        const cyDown = fixed.y + ((1 - o.center[1]) - fixed.y) * s;
+        const v = { textSize: o.size * s, textCenter: [cx, 1 - cyDown] };
+        if (o.wrap > 0) v.textWrap = o.wrap * s;
+        return v;
+    },
+
+    scaleValues(d) {
+        const perKey = {};
+        for (const [k, o] of d.origin) perKey[k] = this.scaledValues(o, d.fixed, d.s);
+        return perKey;
+    },
+
+    // What a moving or scaling selection snaps to: the frame's centre, edges
+    // and title-safe lines, and the borders and centres of every other layer.
+    snapLines(exclude) {
+        const xs = [0.5, 0.05, 0.95, 0, 1], ys = [0.5, 0.05, 0.95, 0, 1];
+        for (const l of App.layers) {
+            if (exclude.has(l.key)) continue;
+            const b = this.box(l);
+            xs.push(b.x1, b.x2, (b.x1 + b.x2) / 2);
+            ys.push(b.y1, b.y2, (b.y1 + b.y2) / 2);
+        }
+        return { xs, ys };
+    },
+
+    // Snapping a scale: each edge of the selection that moves (one per axis
+    // from a corner, both with Alt) is tried against the snap lines; the
+    // nearest within reach sets the scale, since one factor moves them all.
+    // 100% is a snap point too. Cmd scales freely.
+    snapScale(d, fixed, s, off) {
+        this.guides = [];
+        if (off || !$('snap').checked) return s;
+        const u = d.union, W = this.rect.w, H = this.rect.h, reach = 7;
+        const { xs, ys } = this.snapLines(d.origin);
+        let best = null;
+        const tryAxis = (edges, lines, f, px, axis) => {
+            for (const e of edges) {
+                if (Math.abs(e - f) < 1e-6) continue;  // the edge that stays put
+                const now = f + (e - f) * s;
+                for (const c of lines) {
+                    const dist = Math.abs(c - now) * px;
+                    if (dist > reach) continue;
+                    const ns = (c - f) / (e - f);
+                    if (ns < 0.05) continue;
+                    if (!best || dist < best.dist) best = { dist, s: ns, guide: { [axis]: c } };
+                }
+            }
+        };
+        tryAxis([u.x1, u.x2], xs, fixed.x, W, 'x');
+        tryAxis([u.y1, u.y2], ys, fixed.y, H, 'y');
+        // 100%: where the corner would be unscaled.
+        const diag = Math.hypot((d.corner.x - fixed.x) * W, (d.corner.y - fixed.y) * H);
+        const d1 = Math.abs(s - 1) * diag;
+        if (d1 <= reach && (!best || d1 < best.dist)) best = { dist: d1, s: 1, guide: null, unit: true };
+        if (!best) return s;
+        // Show every line the snapped box now sits on, not only the one that won.
+        const ns = best.s;
+        const on = (edges, lines, f, px, axis) => {
+            for (const e of edges) {
+                if (Math.abs(e - f) < 1e-6) continue;
+                const at = f + (e - f) * ns;
+                for (const c of lines) if (Math.abs(c - at) * px < 0.75) this.guides.push({ [axis]: c });
+            }
+        };
+        on([u.x1, u.x2], xs, fixed.x, W, 'x');
+        on([u.y1, u.y2], ys, fixed.y, H, 'y');
+        d.unitSnap = !!best.unit;
+        return ns;
+    },
+
+    // Snaps the moving selection's edges and centre to the frame's centre,
+    // the safe areas and the other layers. Alt turns it off for one drag.
+    snap(d, dx, dy, off) {
+        this.guides = [];
+        if (off || !$('snap').checked) return [dx, dy];
+        let u = null;
+        for (const b of d.boxes.values()) u = u ? { x1: Math.min(u.x1, b.x1), x2: Math.max(u.x2, b.x2), y1: Math.min(u.y1, b.y1), y2: Math.max(u.y2, b.y2) } : Object.assign({}, b);
+        if (!u) return [dx, dy];
+        const { xs, ys } = this.snapLines(d.origin);
+        const tx = 7 / this.rect.w, ty = 7 / this.rect.h;
+        const best = (edges, cands, t) => {
+            let bestD = null, line = null;
+            for (const e of edges) for (const c of cands) {
+                const diff = c - e;
+                if (Math.abs(diff) <= t && (bestD === null || Math.abs(diff) < Math.abs(bestD))) { bestD = diff; line = c; }
+            }
+            return [bestD, line];
+        };
+        if (d.axis !== 'y') {
+            const [sx, lx] = best([u.x1 + dx, u.x2 + dx, (u.x1 + u.x2) / 2 + dx], xs, tx);
+            if (sx !== null) { dx += sx; this.guides.push({ x: lx }); }
+        }
+        if (d.axis !== 'x') {
+            const [sy, ly] = best([u.y1 + dy, u.y2 + dy, (u.y1 + u.y2) / 2 + dy], ys, ty);
+            if (sy !== null) { dy += sy; this.guides.push({ y: ly }); }
+        }
+        return [dx, dy];
+    },
+
+    nudge(dxPx, dyPx) {
+        const sel = App.selectedLayers();
+        if (!sel.length || !App.info) return;
+        const dx = dxPx / App.info.width, dy = dyPx / App.info.height;
+        const perKey = {};
+        for (const l of sel) {
+            const c = l.values.textCenter || [0.5, 0.5];
+            perKey[l.key] = { textCenter: [c[0] + dx, c[1] - dy] };
+            const b = App.bounds.get(l.key);
+            if (b) App.bounds.set(l.key, Object.assign({}, b, { x1: b.x1 + dx, x2: b.x2 + dx, y1: b.y1 + dy, y2: b.y2 + dy }));
+        }
+        App.edit(null, { perKey, label: 'Nudge text' });
+    },
+
+    align(how) {
+        const sel = App.selectedLayers();
+        if (!sel.length) return;
+        const boxes = sel.map((l) => ({ l, b: this.box(l) }));
+        const toFrame = sel.length === 1 || $('toFrame').checked;
+        let ref = { x1: 0, y1: 0, x2: 1, y2: 1 };
+        if (!toFrame) {
+            ref = boxes.reduce((u, { b }) => ({ x1: Math.min(u.x1, b.x1), x2: Math.max(u.x2, b.x2), y1: Math.min(u.y1, b.y1), y2: Math.max(u.y2, b.y2) }),
+                { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity });
+        }
+        const moves = new Map();
+        if (how === 'dh' || how === 'dv') {
+            if (sel.length < 3) { App.status('Distributing needs three or more layers'); return; }
+            const h = how === 'dh';
+            const s = [...boxes].sort((a, b) => (h ? a.b.x1 + a.b.x2 - b.b.x1 - b.b.x2 : a.b.y1 + a.b.y2 - b.b.y1 - b.b.y2));
+            const lo = h ? s[0].b.x1 : s[0].b.y1, hi = h ? s[s.length - 1].b.x2 : s[s.length - 1].b.y2;
+            const total = s.reduce((t, { b }) => t + (h ? b.x2 - b.x1 : b.y2 - b.y1), 0);
+            const gap = (hi - lo - total) / (s.length - 1);
+            let at = lo;
+            for (const { l, b } of s) {
+                const d = at - (h ? b.x1 : b.y1);
+                moves.set(l.key, h ? [d, 0] : [0, d]);
+                at += (h ? b.x2 - b.x1 : b.y2 - b.y1) + gap;
+            }
+        } else {
+            for (const { l, b } of boxes) {
+                const d = {
+                    left: [ref.x1 - b.x1, 0], right: [ref.x2 - b.x2, 0], hcenter: [(ref.x1 + ref.x2 - b.x1 - b.x2) / 2, 0],
+                    top: [0, ref.y1 - b.y1], bottom: [0, ref.y2 - b.y2], vcenter: [0, (ref.y1 + ref.y2 - b.y1 - b.y2) / 2],
+                }[how];
+                moves.set(l.key, d);
+            }
+        }
+        const perKey = {};
+        for (const [k, [dx, dy]] of moves) {
+            const l = App.layer(k);
+            const c = l.values.textCenter || [0.5, 0.5];
+            perKey[k] = { textCenter: [c[0] + dx, c[1] - dy] };
+            const b = App.bounds.get(k);
+            if (b) App.bounds.set(k, Object.assign({}, b, { x1: b.x1 + dx, x2: b.x2 + dx, y1: b.y1 + dy, y2: b.y2 + dy }));
+        }
+        App.edit(null, { perKey, label: 'Align text' });
+    },
+
+    draw() {
+        const c = this.ctx, r = this.rect;
+        c.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        if (!App.info) return;
+        const X = (x) => r.x + x * r.w, Y = (y) => r.y + y * r.h;
+        c.lineWidth = 1;
+        if ($('safe').checked) {
+            c.strokeStyle = 'rgba(255,255,255,0.16)';
+            c.setLineDash([4, 4]);
+            for (const m of [0.035, 0.05]) c.strokeRect(X(m) + 0.5, Y(m) + 0.5, r.w * (1 - 2 * m), r.h * (1 - 2 * m));
+            c.setLineDash([]);
+        }
+        const showAll = $('boxes').checked;
+        for (const l of App.layers) {
+            const sel = App.selected.has(l.key);
+            if (!sel && !showAll) continue;
+            const b = this.box(l);
+            c.setLineDash(b.estimated ? [5, 4] : []);
+            c.strokeStyle = sel ? '#e8743b' : 'rgba(255,255,255,0.35)';
+            c.lineWidth = sel ? 1.5 : 1;
+            c.strokeRect(X(b.x1) - 3.5, Y(b.y1) - 3.5, (b.x2 - b.x1) * r.w + 7, (b.y2 - b.y1) * r.h + 7);
+            c.setLineDash([]);
+            if (sel) {
+                const ct = l.values.textCenter || [0.5, 0.5];
+                const cx = X(ct[0]), cy = Y(1 - ct[1]);
+                c.strokeStyle = '#e8743b';
+                c.beginPath(); c.moveTo(cx - 6, cy); c.lineTo(cx + 6, cy); c.moveTo(cx, cy - 6); c.lineTo(cx, cy + 6); c.stroke();
+                c.fillStyle = 'rgba(232,116,59,0.9)';
+                c.font = '11px -apple-system, sans-serif';
+                c.fillText('V' + l.track, X(b.x1) - 3, Y(b.y1) - 7);
+            }
+        }
+        if (App.selected.size && !this.playing) {
+            const u = this.union(App.selectedLayers());
+            if (App.selected.size > 1) {
+                c.strokeStyle = 'rgba(232,116,59,0.5)';
+                c.setLineDash([2, 3]);
+                c.strokeRect(X(u.x1) - 3.5, Y(u.y1) - 3.5, (u.x2 - u.x1) * r.w + 7, (u.y2 - u.y1) * r.h + 7);
+                c.setLineDash([]);
+            }
+            for (const h of this.handles()) {
+                c.fillStyle = '#ffffff';
+                c.strokeStyle = '#e8743b';
+                c.lineWidth = 1.5;
+                c.fillRect(X(h.x) - 4, Y(h.y) - 4, 8, 8);
+                c.strokeRect(X(h.x) - 4, Y(h.y) - 4, 8, 8);
+            }
+            const d = this.drag;
+            if (d && d.kind === 'scale' && d.moved) {
+                c.fillStyle = 'rgba(232,116,59,0.95)';
+                c.font = '11px -apple-system, sans-serif';
+                c.fillText(Math.round(d.s * 100) + '%', X(u.x2) + 8, Y(u.y2) + 14);
+            }
+        }
+        c.strokeStyle = '#3dd6ff';
+        c.lineWidth = 1;
+        for (const g of this.guides) {
+            c.beginPath();
+            if (g.x !== undefined) { c.moveTo(X(g.x) + 0.5, r.y); c.lineTo(X(g.x) + 0.5, r.y + r.h); }
+            else { c.moveTo(r.x, Y(g.y) + 0.5); c.lineTo(r.x + r.w, Y(g.y) + 0.5); }
+            c.stroke();
+        }
+        const d = this.drag;
+        if (d && d.kind === 'marquee') {
+            c.strokeStyle = 'rgba(61,126,255,0.9)';
+            c.fillStyle = 'rgba(61,126,255,0.12)';
+            const x = X(Math.min(d.p0.x, d.p1.x)), y = Y(Math.min(d.p0.y, d.p1.y));
+            const w = Math.abs(d.p1.x - d.p0.x) * r.w, h = Math.abs(d.p1.y - d.p0.y) * r.h;
+            c.fillRect(x, y, w, h); c.strokeRect(x + 0.5, y + 0.5, w, h);
+        }
+    },
+
+    // Plays from the panel's frame, looping over the layers. The first pass
+    // runs as fast as Resolve renders; after that the frames are cached.
+    async togglePlay() {
+        if (this.playing) { this.playing = false; return; }
+        if (!App.layers.length) return;
+        this.playing = true;
+        $('play').textContent = '❚❚';
+        const fps = App.info.fps, size = Math.min(this.size(), 960);
+        const lo = App.rangeStart(), hi = App.rangeEnd();
+        let f = App.frame >= hi - 1 ? lo : App.frame, due = performance.now();
+        // With sound, the audio is the clock: the frame shown is the one the
+        // sound has reached, and a frame Resolve is too slow for is skipped,
+        // so picture and sound stay together. Without, every frame is shown
+        // in turn and a slow first pass just runs slower.
+        if (await Sound.prepare(lo, hi) && this.playing) {
+            await this.playClocked(lo, hi, f, fps, size);
+            Sound.stop();
+            this.playing = false;
+            $('play').textContent = '▶';
+            this.request();
+            return;
+        }
+        while (this.playing) {
+            const g = App.gen;
+            let url;
+            try { url = await this.frameUrl(f, size); } catch (e) { App.status(e.message, true); break; }
+            const wait = due - performance.now();
+            if (wait > 0) await new Promise((res) => setTimeout(res, wait));
+            if (!this.playing) break;
+            this.show(url, f, g);
+            App.frame = f;
+            App.bounds.clear();
+            App.emit('frame');
+            due = Math.max(due + 1000 / fps, performance.now() - 1000 / fps);
+            f = f + 1 >= hi ? lo : f + 1;
+        }
+        this.playing = false;
+        $('play').textContent = '▶';
+        this.request();
+    },
+
+    // Frames are kept per edit (gen), size and kind: the whole timeline, or
+    // with Footage off the titles alone.
+    key(f, size) { return (App.showFootage ? 'f' : 't') + App.gen + ':' + f + ':' + size; },
+
+    async frameUrl(f, size) {
+        const k = this.key(f, size);
+        let url = this.cache.get(k);
+        if (url) return url;
+        if (App.showFootage) {
+            const r = await App.call('frame', { frame: f, max: size });
+            url = 'data:image/jpeg;base64,' + r.data;
+        } else {
+            // Only the titles that are on screen at f; none, and it is black.
+            const uids = [...new Set(App.layers.filter((l) => f >= l.start && f < l.end).map((l) => l.uid))];
+            url = uids.length ? await App.call('titlesFrame', { uids, frame: f, max: size }) : this.black(size);
+        }
+        this.remember(k, url);
+        return url;
+    },
+
+    black(size) {
+        if (this.blackUrl && this.blackSize === size) return this.blackUrl;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = Math.round(size * (App.info ? App.info.height / App.info.width : 9 / 16));
+        const g = c.getContext('2d');
+        g.fillStyle = '#000';
+        g.fillRect(0, 0, c.width, c.height);
+        this.blackSize = size;
+        this.blackUrl = c.toDataURL('image/jpeg', 0.8);
+        return this.blackUrl;
+    },
+
+    async playClocked(lo, hi, f0, fps, size) {
+        let t0 = performance.now(), from = f0, shown = -1;
+        Sound.start(from, fps);
+        while (this.playing) {
+            let target = from + Math.floor((performance.now() - t0) / 1000 * fps);
+            if (target >= hi) {
+                // Round again from the start of the range, sound and all.
+                from = lo; t0 = performance.now(); target = lo;
+                Sound.start(lo, fps);
+            }
+            if (target === shown) {
+                await new Promise((res) => setTimeout(res, Math.max(1, t0 + (target - from + 1) * 1000 / fps - performance.now())));
+                continue;
+            }
+            let url;
+            try { url = await this.frameUrl(target, size); } catch (e) { App.status(e.message, true); break; }
+            if (!this.playing) break;
+            this.show(url, target, App.gen);
+            shown = target;
+            App.frame = target;
+            App.bounds.clear();
+            App.emit('frame');
+        }
+    },
+};

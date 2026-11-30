@@ -191,6 +191,27 @@ int main(int argc, char** argv) {
     peakAndDip(0.5f, &peak, &dip, &step);
     check(std::fabs(peak - 1.5f) < 0.01f && dip < 0.8f,
           "Bounce 0.5 overshoots by half, then swings back short");
+    // Fade: on, opacity follows the motion; off, a unit is opaque for as long
+    // as it is drawn, and still not drawn before its entrance or after its exit.
+    {
+      rta::StageSettings in, out;
+      in.duration = out.duration = 10.0;
+      auto at = [&](double frame, bool fadeIn, bool fadeOut) {
+        in.fade = fadeIn;
+        out.fade = fadeOut;
+        // entrance over frames 0..10, exit over 40..50
+        return rta::transformCombined(0.0, 0.0, frame, 0.0, 40.0, in, out, true, true);
+      };
+      check(at(3, true, true).opacity < 0.95f, "with Fade, a unit mid-entrance is see-through");
+      check(at(3, false, true).visible && at(3, false, true).opacity == 1.0f,
+            "without Fade, a unit mid-entrance is opaque");
+      check(std::fabs(at(3, false, true).offsetY) > 0.0f || in.slideDistance == 0.0,
+            "without Fade, it still moves");
+      check(!at(-1, false, true).visible, "without Fade, nothing shows before the entrance");
+      check(at(45, true, false).opacity == 1.0f && at(45, true, true).opacity < 0.95f,
+            "the exit's Fade is its own");
+      check(!at(51, true, false).visible, "without Fade, nothing shows after the exit");
+    }
     std::printf("%s\n", fails ? "SELFTEST FAILURES" : "all checks pass");
     return fails ? 1 : 0;
   }

@@ -1,0 +1,134 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' file: blob:; style-src 'self' 'unsafe-inline'">
+<title>Text Animator Layout</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/quick.css">
+</head>
+<body>
+<header id="bar">
+  <div class="cluster">
+    <button id="loadSel" title="Load the Text Animator titles selected in the timeline">Load Selected</button>
+    <button id="loadHead" title="Load every Text Animator title under Resolve's playhead, and grab that frame as a reference">Load at Frame</button>
+    <label class="check" title="Load whatever you select in Resolve's timeline"><input type="checkbox" id="follow" checked> Follow selection</label>
+  </div>
+  <div class="cluster">
+    <button id="undo" title="Undo the panel's last edit, on every layer it changed (⌘Z)">Undo</button>
+    <button id="redo" title="Redo (⇧⌘Z)">Redo</button>
+  </div>
+  <div class="cluster">
+    <button id="addText" title="A new title at the panel's frame, on a free track">+ Text</button>
+    <button id="dupe" title="Copy the selected layers onto free tracks">Duplicate</button>
+    <button id="trackUp" title="Move the selected layers up a track">Track ↑</button>
+    <button id="trackDown" title="Move the selected layers down a track">Track ↓</button>
+    <button id="del" title="Delete the selected titles from the timeline">Delete</button>
+  </div>
+  <div class="cluster">
+    <button id="saveLayout" title="Save the selected layers as a layout">Save Layout…</button>
+    <button id="placeLayout" title="Place a saved layout at the panel's frame">Place Layout…</button>
+  </div>
+  <div class="cluster">
+    <label class="check" title="Keep this window above Resolve"><input type="checkbox" id="onTop"> Keep on Top</label>
+  </div>
+  <div id="status" class="status"></div>
+</header>
+
+<main>
+  <aside id="layersPane">
+    <div class="paneHead">Layers <span id="layerCount" class="dim"></span></div>
+    <ul id="layerList"></ul>
+    <div class="paneFoot dim">Click to select · Shift/⌘ to add · double-click to jump to it</div>
+  </aside>
+
+  <section id="center">
+    <div id="tools">
+      <div class="cluster" title="Align the selected layers (to the frame when one is selected)">
+        <button data-align="left" title="Align left">⇤</button>
+        <button data-align="hcenter" title="Align centres horizontally">↔</button>
+        <button data-align="right" title="Align right">⇥</button>
+        <button data-align="top" title="Align top">⤒</button>
+        <button data-align="vcenter" title="Align centres vertically">↕</button>
+        <button data-align="bottom" title="Align bottom">⤓</button>
+        <button data-align="dh" title="Distribute horizontally">⋯</button>
+        <button data-align="dv" title="Distribute vertically">⋮</button>
+      </div>
+      <div class="cluster">
+        <label class="check"><input type="checkbox" id="toFrame"> To frame</label>
+        <label class="check"><input type="checkbox" id="snap" checked> Snap</label>
+        <label class="check"><input type="checkbox" id="safe" checked> Safe areas</label>
+        <label class="check"><input type="checkbox" id="boxes" checked> Boxes</label>
+      </div>
+      <div class="cluster" title="A frame from Resolve without the titles, to lay out against">
+        <button id="grabRef" title="Grab the frame at Resolve's playhead, without the Text Animator titles, as a reference behind the stage">Grab Reference</button>
+        <label class="check"><input type="checkbox" id="showRef" checked> Reference</label>
+        <input type="range" id="refOpacity" min="0" max="100" value="100" title="How strongly the reference shows">
+        <span id="refInfo" class="dim"></span>
+      </div>
+    </div>
+    <div id="stageWrap">
+      <img id="frameImg" alt="">
+      <img id="refImg" alt="">
+      <canvas id="overlay"></canvas>
+      <div id="pausedNote" class="hidden">Footage off · titles only</div>
+      <div id="stageEmpty"><div>Select Text Animator titles in Resolve's timeline,<br>or press <b>+ Text</b> to make one here.</div></div>
+    </div>
+    <div id="transport">
+      <button id="prevKey" title="Previous layer start or end">⏮</button>
+      <button id="play" title="Play (Space)">▶</button>
+      <button id="nextKey" title="Next layer start or end">⏭</button>
+      <span id="tc" class="mono">--:--:--:--</span>
+      <button id="fromResolve" title="Go to Resolve's playhead">From Resolve</button>
+      <button id="toResolve" title="Put Resolve's playhead here">To Resolve</button>
+      <label class="check" title="Play the sound of the audio clips under the titles, from their media files (no Fairlight effects or clip volume)"><input type="checkbox" id="sound" checked> Sound</label>
+      <label class="check livesw" title="Off: Resolve renders only the titles for the stage, not the footage under them -- lighter on a heavy timeline. The text still updates and plays; the grabbed reference stands in for the footage."><input type="checkbox" id="footageSw" checked> Footage</label>
+    </div>
+    <div id="timebar"><canvas id="timeCanvas"></canvas></div>
+  </section>
+
+  <aside id="inspector">
+    <div id="sideMode"><button data-mode="quick">Quick Effects</button><button data-mode="inspector">Inspector</button></div>
+    <div id="quick" class="hidden"></div>
+    <div id="tabs"></div>
+    <div id="mixedNote" class="dim"></div>
+    <div id="groups"></div>
+  </aside>
+</main>
+
+<div id="picker" class="hidden">
+  <div class="pbox">
+    <div class="phead"><span id="pickTitle"></span><button id="pickClose" title="Close (Esc)">✕</button></div>
+    <div class="pbody">
+      <div id="pickList"></div>
+      <div class="pside">
+        <div class="pstage"><img id="pickImg" alt=""><div id="pickEmpty" class="dim">No preview</div></div>
+        <div id="pickInfo" class="dim"></div>
+        <button id="pickPlace" class="primary">Place</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="modal" class="hidden">
+  <div class="box">
+    <div id="modalTitle"></div>
+    <div id="modalBody"></div>
+    <div class="buttons"><button id="modalCancel">Cancel</button><button id="modalOk" class="primary">OK</button></div>
+  </div>
+</div>
+
+<script src="js/schema.js"></script>
+<script src="js/styles.js"></script>
+<script src="js/easing.js"></script>
+<script src="js/curve.js"></script>
+<script src="js/app.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/stage.js"></script>
+<script src="js/timebar.js"></script>
+<script src="js/inspector.js"></script>
+<script src="js/layouts.js"></script>
+<script src="js/quick.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

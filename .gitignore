@@ -3,3 +3,6 @@ build_log.txt
 external/openfx/
 *.user
 build-cpu/
+workflow/WorkflowIntegration.node
+tools/curvecheck/easing-data.js
+.DS_Store

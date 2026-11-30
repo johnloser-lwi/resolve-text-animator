@@ -1,0 +1,20 @@
+const { contextBridge, ipcRenderer } = require('electron/renderer');
+
+// Every call answers { ok, value } or { ok: false, error }; call() unwraps it
+// and throws the panel's own message.
+const NAMES = ['info', 'layers', 'selectionIds', 'read', 'options', 'frame', 'bounds', 'move', 'length', 'remove',
+    'playhead', 'playheadFrame', 'describe', 'write', 'add', 'layouts', 'layoutPreview', 'saveLayout', 'deleteLayout', 'restoreLayout', 'placeLayout', 'onTop', 'reference', 'footage', 'audioClips', 'titlesFrame', 'trimStart'];
+
+const api = {};
+for (const n of NAMES) {
+    api[n] = async (arg) => {
+        const r = await ipcRenderer.invoke('ta:' + n, arg);
+        if (!r || !r.ok) {
+            const e = new Error(r ? r.error : 'no answer');
+            if (r && r.gone) e.gone = true;
+            throw e;
+        }
+        return r.value;
+    };
+}
+contextBridge.exposeInMainWorld('ta', api);

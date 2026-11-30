@@ -29,6 +29,17 @@ $build = Join-Path $root $(if ($NoCuda) { "build-cpu" } else { "build" })
 $cuda = $(if ($NoCuda) { "OFF" } else { "ON" })
 if ($Clean -and (Test-Path $build)) { Remove-Item -Recurse -Force $build }
 
+# The layout panel (workflow\) must know every plugin control and reset to
+# the plugin's defaults; tools\check_panel.py says what is out of step.
+$py = Get-Command python -ErrorAction SilentlyContinue
+if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
+if ($py) {
+    & $py.Source (Join-Path $root 'tools\check_panel.py')
+    if ($LASTEXITCODE -ne 0) { throw "The layout panel is out of step with the plugin (see above)." }
+} else {
+    Write-Warning "Python not found: skipped the layout panel check (tools\check_panel.py)."
+}
+
 # vcvars64 only exports into a cmd session, so configure and build must both
 # run inside that same session.
 $script = @"
@@ -53,3 +64,5 @@ Write-Host ""
 Write-Host "Built:" -ForegroundColor Green
 Write-Host "  $build\bundle\TextAnimator.ofx.bundle"
 Write-Host "  $build\segtest.exe"
+Write-Host "install.ps1 installs the plugin, the title and the layout panel."
+

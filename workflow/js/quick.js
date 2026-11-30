@@ -1,0 +1,458 @@
+// Quick Effects: the common animations as a few buttons, for the selected
+// layers. Every button writes ordinary Text Animator controls (the mapping is
+// in the tables below), so the Inspector shows exactly what was set and can
+// take it further.
+//
+//   Looks     one-click recipes for the entrance (the exit follows it)
+//   In        By (Character / Word / Line / All), a direction pad (centre =
+//             no movement), Fade / Scale / Blur, Distance, Speed, Easing
+//   Out       Off / Reverse (back the way it came) / Continue (on through) /
+//             Own (its own pad, toggles and easing)
+/* global App, $, TA_EASING, Inspector, Stage */
+(function (root) {
+    const E = TA_EASING;
+    // Angles are where a unit comes FROM on the way in (y down), and where it
+    // goes TO on the way out.
+    const DIRS = {
+        up: { in: 90, out: 270, glyph: '↑' }, down: { in: 270, out: 90, glyph: '↓' },
+        left: { in: 0, out: 180, glyph: '←' }, right: { in: 180, out: 0, glyph: '→' },
+        upLeft: { in: 45, out: 225, glyph: '↖' }, upRight: { in: 135, out: 315, glyph: '↗' },
+        downLeft: { in: 315, out: 135, glyph: '↙' }, downRight: { in: 225, out: 45, glyph: '↘' },
+    };
+    const PAD = [['upLeft', 'up', 'upRight'], ['left', null, 'right'], ['downLeft', 'down', 'downRight']];
+    const BY = [[0, 'Char'], [1, 'Word'], [2, 'Line'], [3, 'All']];
+    const DIST = { S: 2, M: 5, L: 12 };   // % of frame height
+    // Duration, and stagger per unit kind (characters overlap more than lines).
+    const SPEED = {
+        Fast: { duration: 8, stagger: [1, 2, 4, 0] },
+        Normal: { duration: 12, stagger: [1.5, 3, 6, 0] },
+        Slow: { duration: 20, stagger: [2.5, 5, 9, 0] },
+    };
+    const EASES = {
+        Smooth: { type: E.CUBIC_OUT },
+        Snappy: { type: E.CUSTOM, b: [0.16, 1, 0.3, 1] },
+        Overshoot: { type: E.BACK_OUT },
+        Spring: { type: E.SPRING, bounce: 0.3 },
+    };
+    const LOOKS = [
+        { name: 'Fade Up', by: 1, dir: 'up', dist: 'S', ease: 'Smooth', speed: 'Normal' },
+        { name: 'Word Rise', by: 1, dir: 'up', dist: 'M', ease: 'Snappy', speed: 'Normal' },
+        { name: 'Char Pop', by: 0, dir: null, scale: true, ease: 'Overshoot', speed: 'Fast' },
+        { name: 'Drop In', by: 1, dir: 'down', dist: 'M', ease: 'Spring', speed: 'Normal' },
+        { name: 'Slide In', by: 2, dir: 'right', dist: 'L', ease: 'Snappy', speed: 'Normal' },
+        { name: 'Blur In', by: 1, dir: null, blur: true, ease: 'Smooth', speed: 'Slow' },
+        { name: 'Spring Up', by: 0, dir: 'up', dist: 'M', ease: 'Spring', speed: 'Normal' },
+        { name: 'Typewriter', by: 0, dir: null, ease: 'Linear', speed: 'Type', noFade: true },
+    ];
+
+    // Align and distribute: what Stage.align does, with a drawn icon each.
+    const ARRANGE = [
+        ['left', 'Align left edges'], ['hcenter', 'Align centres, across'], ['right', 'Align right edges'],
+        ['top', 'Align top edges'], ['vcenter', 'Align middles, up and down'], ['bottom', 'Align bottom edges'],
+        ['dh', 'Distribute across: equal gaps (three or more layers)'], ['dv', 'Distribute up and down: equal gaps (three or more layers)'],
+    ];
+    const svg = (body) => '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">' + body + '</svg>';
+    const line = (x1, y1, x2, y2) => '<rect x="' + Math.min(x1, x2) + '" y="' + Math.min(y1, y2) + '" width="' + (Math.abs(x2 - x1) || 1.5) + '" height="' + (Math.abs(y2 - y1) || 1.5) + '" opacity=".9"/>';
+    const box = (x, y, w, h) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="1" opacity=".55"/>';
+    const ICONS = {
+        left: svg(line(3, 3, 3, 21) + box(6, 6, 13, 4) + box(6, 14, 8, 4)),
+        hcenter: svg(line(11.25, 3, 11.25, 21) + box(5, 6, 14, 4) + box(8, 14, 8, 4)),
+        right: svg(line(20.5, 3, 20.5, 21) + box(5, 6, 13, 4) + box(10, 14, 8, 4)),
+        top: svg(line(3, 3, 21, 3) + box(6, 6, 4, 13) + box(14, 6, 4, 8)),
+        vcenter: svg(line(3, 11.25, 21, 11.25) + box(6, 5, 4, 14) + box(14, 8, 4, 8)),
+        bottom: svg(line(3, 20.5, 21, 20.5) + box(6, 5, 4, 13) + box(14, 10, 4, 8)),
+        dh: svg(line(3, 3, 3, 21) + line(20.5, 3, 20.5, 21) + box(6, 7, 3, 10) + box(10.5, 7, 3, 10) + box(15, 7, 3, 10)),
+        dv: svg(line(3, 3, 21, 3) + line(3, 20.5, 21, 20.5) + box(7, 6, 10, 3) + box(7, 10.5, 10, 3) + box(7, 15, 10, 3)),
+    };
+
+    // Every animation setting a Look starts from: the plugin's defaults, so a
+    // look is exactly that look and nothing left over from before (a rotation,
+    // a custom order...). Not here: when it plays within the clip (Start, End
+    // Offset, Clip Length Override), which is placement rather than the look.
+    const ANIM_DEFAULTS = {
+        enableIn: 1, groupMode: 1, animation: 1, fadeIn: 1,
+        duration: 12, stagger: 2, staggerByLength: 0,
+        distanceUnits: 0, slideDistance: 4, slideAngle: 90, startScale: 1, startRotation: 0, startBlur: 0,
+        easing: 2, springBounce: 0.25, easeX1: 0.25, easeY1: 0.1, easeX2: 0.25, easeY2: 1,
+        enableOut: 0, linkOut: 1, mirrorOut: 1, outGroupMode: 1, outAnimation: 1, outFade: 1,
+        outDuration: 12, outStagger: 2,
+        outSlideDistance: 4, outSlideAngle: 90, outStartScale: 1, outStartRotation: 0, outStartBlur: 0,
+        outEasing: 2, outSpringBounce: 0.25,
+        order: 0, lineOrder: 0, randomSeed: 0, manualOrder: '', linkGroups: '', sequence: '',
+        revealStart: 1, singleElement: 0, revealEnd: 0, isolate: 0,
+        outOrder: 0, outLineOrder: 0, outRandomSeed: 0,
+    };
+
+    // The Text Animator inputs of one stage.
+    const K = {
+        in: { by: 'groupMode', anim: 'animation', fade: 'fadeIn', angle: 'slideAngle', dist: 'slideDistance', scale: 'startScale', blur: 'startBlur', ease: 'easing', bounce: 'springBounce', dur: 'duration', stag: 'stagger' },
+        out: { by: 'outGroupMode', anim: 'outAnimation', fade: 'outFade', angle: 'outSlideAngle', dist: 'outSlideDistance', scale: 'outStartScale', blur: 'outStartBlur', ease: 'outEasing', bounce: 'outSpringBounce', dur: 'outDuration', stag: 'outStagger' },
+    };
+
+    function easeValues(stage, name) {
+        const k = K[stage], v = {};
+        if (name === 'Linear') { v[k.ease] = E.LINEAR; return v; }
+        const e = EASES[name];
+        v[k.ease] = e.type;
+        if (e.b) Object.assign(v, { easeX1: e.b[0], easeY1: e.b[1], easeX2: e.b[2], easeY2: e.b[3] });
+        if (e.bounce !== undefined) v[k.bounce] = e.bounce;
+        return v;
+    }
+
+    // Which of the named easings a stage's values are, if any.
+    function easeName(stage, v) {
+        const k = K[stage], t = v[k.ease];
+        if (t === E.LINEAR) return 'Linear';
+        for (const [n, e] of Object.entries(EASES)) {
+            if (e.type !== t) continue;
+            if (e.b && ![v.easeX1, v.easeY1, v.easeX2, v.easeY2].every((x, i) => Math.abs(x - e.b[i]) < 1e-3)) continue;
+            return n;
+        }
+        return null;
+    }
+
+    function dirName(stage, v) {
+        const k = K[stage];
+        if (v[k.anim] === 0) return null;
+        const a = ((v[k.angle] % 360) + 360) % 360;
+        for (const [n, d] of Object.entries(DIRS)) if (Math.abs(d[stage] - a) < 0.5) return n;
+        return 'other';
+    }
+
+    function speedName(stage, v) {
+        const k = K[stage];
+        for (const [n, s] of Object.entries(SPEED)) if (Math.abs(v[k.dur] - s.duration) < 0.01) return n;
+        return null;
+    }
+
+    function distName(stage, v) {
+        const k = K[stage];
+        for (const [n, d] of Object.entries(DIST)) if (Math.abs(v[k.dist] - d) < 0.01) return n;
+        return null;
+    }
+
+    // The values a look writes: the entrance, and an exit that reverses it.
+    function lookValues(look) {
+        const v = { enableIn: 1, fadeIn: look.noFade ? 0 : 1, groupMode: look.by, startScale: look.scale ? 0.5 : 1, startBlur: look.blur ? 3 : 0 };
+        if (look.dir) Object.assign(v, { animation: 1, slideAngle: DIRS[look.dir].in, slideDistance: DIST[look.dist] });
+        else v.animation = 0;
+        if (look.speed === 'Type') Object.assign(v, { duration: 1, stagger: 2 });
+        else Object.assign(v, { duration: SPEED[look.speed].duration, stagger: SPEED[look.speed].stagger[look.by] });
+        Object.assign(v, easeValues('in', look.ease));
+        return v;
+    }
+
+    const Quick = {
+        stage: 'in',
+
+        init() {
+            this.box = $('quick');
+            this.build();
+            App.on('selection', () => this.update());
+            App.on('values', () => this.update());
+            App.on('layers', () => this.update());
+            $('toFrame').addEventListener('change', () => this.update());
+        },
+
+        sel() { return App.selectedLayers(); },
+        v() { const s = this.sel(); return s.length ? s[0].values : null; },
+
+        // One undo step, every selected layer.
+        set(values, label) {
+            if (!this.sel().length) return;
+            App.edit(values, { label: 'Quick: ' + label });
+        },
+
+        build() {
+            const b = this.box;
+            b.innerHTML = '';
+            const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+            this.note = h('div', 'qnote dim');
+            b.appendChild(this.note);
+
+            // Arrange: align and distribute, as on the stage's toolbar.
+            const arr = h('div', 'qsec');
+            arr.appendChild(h('div', 'qhead', 'Arrange'));
+            const rel = h('div', 'qseg qrel');
+            this.relBtns = [['sel', 'To Selection', 'Line the layers up with each other'], ['frame', 'To Frame', 'Line each layer up with the frame']].map(([id, label, title]) => {
+                const x = h('button', null, label);
+                x.title = title;
+                x.onclick = () => { $('toFrame').checked = id === 'frame'; this.update(); };
+                rel.appendChild(x);
+                return [id, x];
+            });
+            arr.appendChild(rel);
+            const tools = h('div', 'qarrange');
+            this.alignBtns = ARRANGE.map(([how, title]) => {
+                const x = h('button', 'qicon');
+                x.innerHTML = ICONS[how];
+                x.title = title;
+                x.onclick = () => Stage.align(how);
+                tools.appendChild(x);
+                return [how, x];
+            });
+            arr.appendChild(tools);
+            b.appendChild(arr);
+
+            // Looks
+            const looks = h('div', 'qsec');
+            const lh = h('div', 'qhead qlookhead');
+            lh.appendChild(document.createTextNode('Looks'));
+            const keepL = h('label', 'check qkeep');
+            this.keep = Object.assign(document.createElement('input'), { type: 'checkbox' });
+            try { this.keep.checked = localStorage.getItem('ta.keepAnim') === '1'; } catch { /* default off */ }
+            this.keep.onchange = () => { try { localStorage.setItem('ta.keepAnim', this.keep.checked ? '1' : '0'); } catch { /* per-viewer */ } };
+            keepL.title = 'Off: a look replaces the whole animation (rotation, order, exit...). On: it only changes what it sets.';
+            keepL.append(this.keep, document.createTextNode(' Keep my other settings'));
+            lh.appendChild(keepL);
+            looks.appendChild(lh);
+            const grid = h('div', 'qlooks');
+            this.lookTiles = LOOKS.map((look) => {
+                const t = h('button', 'qlook');
+                const c = h('canvas');
+                c.width = 120; c.height = 64;
+                t.append(c, h('div', null, look.name));
+                t.title = look.name + ': the whole animation set to this look, with the exit reversing it (unless Keep my other settings is on).';
+                t.onclick = () => this.set(Object.assign(this.keep.checked ? {} : Object.assign({}, ANIM_DEFAULTS), lookValues(look), { enableOut: 1, linkOut: 1, mirrorOut: 1 }), look.name);
+                t.onmouseenter = () => this.playTile(c, look, true);
+                t.onmouseleave = () => this.playTile(c, look, false);
+                this.drawTile(c, look, 1);
+                grid.appendChild(t);
+                return { t, look };
+            });
+            looks.appendChild(grid);
+            b.appendChild(looks);
+
+            this.sections = {};
+            for (const stage of ['in', 'out']) this.sections[stage] = this.stageSection(stage, h);
+            b.append(this.sections.in.el, this.sections.out.el);
+            this.update();
+        },
+
+        stageSection(stage, h) {
+            const k = K[stage];
+            const el = h('div', 'qsec');
+            const head = h('div', 'qhead', stage === 'in' ? 'In' : 'Out');
+            el.appendChild(head);
+            const ui = { el, rows: [] };
+
+            if (stage === 'out') {
+                // How the exit relates to the entrance.
+                const mode = h('div', 'qseg qmode');
+                ui.modes = [['off', 'Off'], ['reverse', 'Reverse'], ['continue', 'Continue'], ['own', 'Own']].map(([id, label]) => {
+                    const btn = h('button', null, label);
+                    btn.title = { off: 'No exit', reverse: 'Leave the way it came in', continue: 'Carry on through, the way it was moving', own: 'Its own direction, effects and easing' }[id];
+                    btn.onclick = () => this.set({
+                        off: { enableOut: 0 }, reverse: { enableOut: 1, linkOut: 1, mirrorOut: 1 },
+                        continue: { enableOut: 1, linkOut: 1, mirrorOut: 0 }, own: { enableOut: 1, linkOut: 0 },
+                    }[id], 'exit ' + label);
+                    mode.appendChild(btn);
+                    return [id, btn];
+                });
+                el.appendChild(mode);
+            }
+            const body = h('div', 'qbody');
+            el.appendChild(body);
+            ui.body = body;
+
+            const row = (label, ...kids) => { const r = h('div', 'qrow'); r.append(h('label', null, label), ...kids); body.appendChild(r); return r; };
+            const seg = (items, onPick) => {
+                const s = h('div', 'qseg');
+                const btns = items.map(([val, label, title]) => { const x = h('button', null, label); if (title) x.title = title; x.onclick = () => onPick(val); s.appendChild(x); return [val, x]; });
+                return { s, btns };
+            };
+
+            ui.by = seg(BY.map(([n, l]) => [n, l]), (n) => {
+                const v = { [k.by]: n };
+                const sp = speedName(stage, this.v() || {});
+                if (sp) v[k.stag] = SPEED[sp].stagger[n];
+                this.set(v, 'animate by ' + BY[n][1]);
+            });
+            row('By', ui.by.s);
+
+            // The pad, with the effects beside it.
+            const pad = h('div', 'qpad');
+            ui.pad = [];
+            for (const line of PAD) for (const d of line) {
+                const btn = h('button', d ? null : 'qnone', d ? DIRS[d].glyph : '●');
+                btn.title = d ? (stage === 'in' ? 'Come in moving ' : 'Leave moving ') + d.replace(/([A-Z])/g, ' $1').toLowerCase() : 'No movement';
+                btn.onclick = () => this.set(d ? { [k.anim]: 1, [k.angle]: DIRS[d][stage], [k.dist]: (this.v() || {})[k.dist] || DIST.M } : { [k.anim]: 0 }, d ? 'move ' + d : 'no movement');
+                pad.appendChild(btn);
+                ui.pad.push([d, btn]);
+            }
+            const fx = h('div', 'qfx');
+            const toggle = (label, title, isOn, on, off) => {
+                const btn = h('button', 'qtog', label);
+                btn.title = title;
+                btn.onclick = () => this.set(isOn(this.v() || {}) ? off : on, label.toLowerCase());
+                fx.appendChild(btn);
+                return [btn, isOn];
+            };
+            ui.toggles = [
+                toggle('Fade', 'Fade the opacity with the movement. Off: each unit pops on fully opaque, still moving as set.', (v) => v[k.fade] !== 0, { [k.fade]: 1 }, { [k.fade]: 0 }),
+                toggle('Scale', 'Grow from half size', (v) => v[k.scale] !== undefined && Math.abs(v[k.scale] - 1) > 1e-3, { [k.scale]: 0.5 }, { [k.scale]: 1 }),
+                toggle('Blur', 'Come into focus', (v) => (v[k.blur] || 0) > 0, { [k.blur]: 3 }, { [k.blur]: 0 }),
+            ];
+            const padWrap = h('div', 'qpadwrap');
+            padWrap.append(pad, fx);
+            const r = row('Motion', padWrap);
+            r.classList.add('qtall');
+
+            ui.dist = seg(Object.keys(DIST).map((n) => [n, n, DIST[n] + '% of the frame height']), (n) => this.set({ [k.dist]: DIST[n] }, 'distance ' + n));
+            row('Distance', ui.dist.s);
+            ui.speed = seg(Object.keys(SPEED).map((n) => [n, n, SPEED[n].duration + ' frames each']), (n) => {
+                const by = (this.v() || {})[k.by] ?? 1;
+                this.set({ [k.dur]: SPEED[n].duration, [k.stag]: SPEED[n].stagger[by] ?? 2 }, 'speed ' + n);
+            });
+            row('Speed', ui.speed.s);
+
+            // Easing: four curves, drawn; Edit opens the full curve editor.
+            const eases = h('div', 'qeases');
+            ui.eases = Object.keys(EASES).map((n) => {
+                const btn = h('button', 'qease');
+                const c = h('canvas');
+                c.width = 72; c.height = 44;
+                this.drawCurve(c, stage, n);
+                btn.append(c, h('div', null, n));
+                btn.onclick = () => this.set(easeValues(stage, n), 'easing ' + n);
+                eases.appendChild(btn);
+                return [n, btn];
+            });
+            const more = h('button', 'qmore', 'Curve…');
+            more.title = 'Open the full curve editor';
+            more.onclick = () => { Side.show('inspector'); Inspector.page = stage; Inspector.build(); };
+            eases.appendChild(more);
+            row('Easing', eases);
+            return ui;
+        },
+
+        update() {
+            if (!this.sections) return;
+            const s = this.sel();
+            const v = this.v();
+            this.box.classList.toggle('qempty', !v);
+            this.note.textContent = !s.length ? 'Select layers to arrange and animate them.' : s.length === 1 ? App.label(s[0]) : s.length + ' layers: a button sets them all';
+            // One layer always lines up with the frame; distributing needs three.
+            const toFrame = s.length === 1 || $('toFrame').checked;
+            for (const [id, x] of this.relBtns) { x.classList.toggle('on', (id === 'frame') === toFrame); x.disabled = s.length === 1; }
+            for (const [how, x] of this.alignBtns) x.disabled = (how === 'dh' || how === 'dv') && s.length < 3;
+            if (!v) return;
+            const mixed = (names) => s.some((l) => names.some((n) => JSON.stringify(l.values[n]) !== JSON.stringify(v[n])));
+            for (const stage of ['in', 'out']) {
+                const ui = this.sections[stage], k = K[stage];
+                let enabled = true;
+                if (stage === 'out') {
+                    const mode = !v.enableOut ? 'off' : v.linkOut ? (v.mirrorOut ? 'reverse' : 'continue') : 'own';
+                    for (const [id, btn] of ui.modes) btn.classList.toggle('on', id === mode);
+                    enabled = mode === 'own';
+                    ui.body.classList.toggle('qoff', !enabled);
+                }
+                const on = (btns, val, keys) => { for (const [x, btn] of btns) { btn.classList.toggle('on', x === val); btn.classList.toggle('mixed', x === val && mixed(keys)); } };
+                on(ui.by.btns, v[k.by], [k.by]);
+                on(ui.pad, dirName(stage, v), [k.anim, k.angle]);
+                on(ui.dist.btns, v[k.anim] === 1 ? distName(stage, v) : '-', [k.dist]);
+                on(ui.speed.btns, speedName(stage, v), [k.dur, k.stag]);
+                on(ui.eases, easeName(stage, v), [k.ease, 'easeX1', 'easeY1', 'easeX2', 'easeY2']);
+                ui.dist.s.classList.toggle('qdim', v[k.anim] !== 1);
+                for (const [btn, isOn] of ui.toggles) btn.classList.toggle('on', isOn(v));
+            }
+            for (const { t, look } of this.lookTiles) {
+                const lv = lookValues(look);
+                // A title from before Fade existed fades: read its missing value as 1.
+                const val = (n) => v[n] ?? (n === 'fadeIn' ? 1 : NaN);
+                t.classList.toggle('on', Object.entries(lv).every(([n, x]) => (typeof x === 'number' ? Math.abs(val(n) - x) < 1e-3 : v[n] === x)));
+            }
+        },
+
+        // ------------------------------------------------------------ drawing
+        drawCurve(c, stage, name) {
+            const g = c.getContext('2d');
+            const e = EASES[name];
+            const b = e.b ? { x1: e.b[0], y1: e.b[1], x2: e.b[2], y2: e.b[3] } : { bounce: e.bounce };
+            const f = E.curveFor(stage);
+            const ys = [];
+            for (let i = 0; i <= 50; i++) ys.push(f(i / 50, e.type, b));
+            const lo = Math.min(0, ...ys) - 0.1, hi = Math.max(1, ...ys) + 0.1;
+            const X = (t) => 6 + t * (c.width - 12), Y = (y) => c.height - 5 - (y - lo) / (hi - lo) * (c.height - 10);
+            g.clearRect(0, 0, c.width, c.height);
+            g.strokeStyle = 'rgba(255,255,255,0.12)';
+            g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(1), Y(0)); g.moveTo(X(0), Y(1)); g.lineTo(X(1), Y(1)); g.stroke();
+            g.strokeStyle = '#e8743b';
+            g.lineWidth = 2.5;
+            g.beginPath();
+            ys.forEach((y, i) => (i ? g.lineTo(X(i / 50), Y(y)) : g.moveTo(X(i / 50), Y(y))));
+            g.stroke();
+        },
+
+        // A look's tile: three word blocks doing its entrance. p: 0..1+ of the
+        // whole animation (1 = settled).
+        drawTile(c, look, p) {
+            const g = c.getContext('2d');
+            const W = c.width, H = c.height;
+            g.clearRect(0, 0, W, H);
+            g.fillStyle = '#151517';
+            g.fillRect(0, 0, W, H);
+            const units = look.by === 0 ? 9 : look.by === 1 ? 3 : 1;
+            const widths = look.by === 0 ? new Array(9).fill(7) : look.by === 1 ? [26, 18, 30] : [86];
+            const gap = look.by === 0 ? 2 : 5;
+            const total = widths.reduce((a, x) => a + x, 0) + gap * (units - 1);
+            let x0 = (W - total) / 2;
+            const e = EASES[look.ease] || { type: E.LINEAR };
+            const b = e.b ? { x1: e.b[0], y1: e.b[1], x2: e.b[2], y2: e.b[3] } : { bounce: e.bounce };
+            const spread = 0.45;
+            for (let i = 0; i < units; i++) {
+                const start = units > 1 ? (i / (units - 1)) * spread : 0;
+                const raw = Math.max(0, Math.min(1, (p - start) / (1 - spread)));
+                const k = raw <= 0 ? 0 : E.ease(raw, e.type, b);
+                const w = widths[i];
+                let dx = 0, dy = 0, s = 1;
+                if (look.dir) {
+                    const a = DIRS[look.dir].in * Math.PI / 180, d = { S: 6, M: 12, L: 30 }[look.dist] * (1 - k);
+                    dx = Math.cos(a) * d; dy = Math.sin(a) * d;
+                }
+                if (look.scale) s = 0.5 + 0.5 * k;
+                g.globalAlpha = look.noFade ? (raw > 0 ? 1 : 0) : Math.max(0, Math.min(1, k));
+                g.fillStyle = look.blur && k < 1 ? 'rgba(255,255,255,' + (0.35 + 0.65 * k) + ')' : '#ffffff';
+                const cx = x0 + w / 2 + dx, cy = H / 2 + dy, hw = w / 2 * s, hh = 7 * s;
+                if (look.blur && k < 1) { g.shadowColor = '#fff'; g.shadowBlur = 8 * (1 - k); }
+                g.fillRect(cx - hw, cy - hh, hw * 2, hh * 2);
+                g.shadowBlur = 0;
+                x0 += w + gap;
+            }
+            g.globalAlpha = 1;
+        },
+
+        playTile(c, look, on) {
+            cancelAnimationFrame(c._raf);
+            if (!on) { this.drawTile(c, look, 1); return; }
+            const t0 = performance.now();
+            const run = (now) => {
+                const p = ((now - t0) / 1100) % 1.6;   // play, then hold
+                this.drawTile(c, look, Math.min(1, p));
+                c._raf = requestAnimationFrame(run);
+            };
+            c._raf = requestAnimationFrame(run);
+        },
+    };
+
+    // The right-hand column shows Quick Effects or the Inspector.
+    const Side = {
+        mode: 'quick',
+        init() {
+            try { this.mode = localStorage.getItem('ta.side') || 'quick'; } catch { /* default */ }
+            for (const b of document.querySelectorAll('#sideMode button')) b.onclick = () => this.show(b.dataset.mode);
+            this.show(this.mode);
+        },
+        show(mode) {
+            this.mode = mode;
+            try { localStorage.setItem('ta.side', mode); } catch { /* per-viewer */ }
+            for (const b of document.querySelectorAll('#sideMode button')) b.classList.toggle('on', b.dataset.mode === mode);
+            $('quick').classList.toggle('hidden', mode !== 'quick');
+            for (const id of ['tabs', 'mixedNote', 'groups']) $(id).classList.toggle('hidden', mode !== 'inspector');
+        },
+    };
+
+    root.Quick = Quick;
+    root.Side = Side;
+})(this);

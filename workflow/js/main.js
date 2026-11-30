@@ -1,0 +1,263 @@
+// Wiring: the toolbar, the layer list, the transport, the keyboard, and
+// following Resolve's timeline selection.
+/* global App, Stage, Timebar, Inspector, Quick, Side, Layouts, $ */
+
+function renderLayers() {
+    const ul = $('layerList');
+    ul.innerHTML = '';
+    const rows = [...App.layers].sort((a, b) => b.track - a.track || a.start - b.start);
+    $('layerCount').textContent = App.layers.length ? '(' + App.layers.length + ')' : '';
+    rows.forEach((l) => {
+        const li = document.createElement('li');
+        li.dataset.key = l.key;
+        if (App.selected.has(l.key)) li.classList.add('sel');
+        if (App.frame < l.start || App.frame >= l.end) li.classList.add('off');
+        const t = document.createElement('div');
+        t.className = 't';
+        t.textContent = App.label(l);
+        const m = document.createElement('div');
+        m.className = 'm';
+        m.innerHTML = '<span>V' + l.track + '</span><span>' + App.tc(l.start) + ' · ' + (l.end - l.start) + 'f</span>';
+        li.append(t, m);
+        li.onclick = (e) => {
+            if (e.shiftKey && App.selected.size) {
+                const keys = rows.map((r) => r.key);
+                const idx = keys.indexOf(l.key);
+                const near = keys.findIndex((k) => App.selected.has(k));
+                const [a, b] = idx < near ? [idx, near] : [near, idx];
+                App.select(keys.slice(a, b + 1), 'add');
+            } else if (e.metaKey) App.select([l.key], 'toggle');
+            else App.select([l.key]);
+        };
+        li.ondblclick = () => { App.select([l.key]); App.setFrame(App.settledFrame([l])); };
+        ul.appendChild(li);
+    });
+}
+
+function renderTransport() {
+    $('tc').textContent = App.info ? App.tc(App.frame) : '--:--:--:--';
+    for (const li of $('layerList').children) {
+        const l = App.layer(li.dataset.key);
+        if (l) li.classList.toggle('off', App.frame < l.start || App.frame >= l.end);
+    }
+}
+
+// Key frames for ⏮ ⏭: every layer's start, end, and where it has come in.
+function keyFrames() {
+    const s = new Set();
+    for (const l of App.layers) {
+        s.add(l.start); s.add(l.end - 1);
+        const sp = App.spans(l);
+        if (sp.in) s.add(Math.round(sp.in[1]));
+        if (sp.out) s.add(Math.round(sp.out[0]));
+    }
+    return [...s].sort((a, b) => a - b);
+}
+
+async function addText() {
+    if (!App.info) await App.refreshInfo();
+    const ref = App.selectedLayers()[0];
+    const fps = App.info.fps;
+    const start = ref ? ref.start : App.frame || App.info.playhead;
+    const length = ref ? ref.end - ref.start : Math.round(fps * 5);
+    let values = { textString: 'New Text' };
+    if (ref) {
+        values = App.copyValues(ref);
+        values.textString = 'New Text';
+        values.textStyles = '';
+        const c = ref.values.textCenter || [0.5, 0.5];
+        values.textCenter = [c[0], Math.max(0.08, c[1] - 0.15)];
+    }
+    const fromTrack = ref ? Math.max(...App.selectedLayers().map((l) => l.track)) + 1 : 2;
+    App.status('Adding a title…');
+    try {
+        const layer = await App.call('add', { start, length, fromTrack, values });
+        App.layers.push(layer);
+        App.selected = new Set([layer.key]);
+        App.frame = Math.max(App.frame, layer.start);
+        if (!App.describedLive) await App.describe(layer.key);
+        App.gen++;
+        App.status('Added a title on V' + layer.track);
+        App.emit('layers'); App.emit('selection'); App.emit('frame');
+        Inspector.focusText();
+    } catch (e) { App.status(e.message, true); }
+}
+
+async function duplicate() {
+    const sel = App.selectedLayers().sort((a, b) => a.track - b.track);
+    if (!sel.length) return;
+    let track = Math.max(...sel.map((l) => l.track)) + 1;
+    const added = [];
+    App.status('Duplicating…');
+    try {
+        for (const l of sel) {
+            const layer = await App.call('add', { start: l.start, length: l.end - l.start, fromTrack: track, values: App.copyValues(l) });
+            added.push(layer);
+            track = layer.track + 1;
+        }
+    } catch (e) { App.status(e.message, true); }
+    App.layers.push(...added);
+    App.selected = new Set(added.map((l) => l.key));
+    App.gen++;
+    App.status(added.length ? 'Duplicated ' + added.length : App.status.text);
+    App.emit('layers'); App.emit('selection'); App.emit('frame');
+}
+
+async function changeTrack(dir) {
+    const sel = App.selectedLayers();
+    const uids = [...new Set(sel.map((l) => l.uid))];
+    const items = uids.map((u) => sel.find((l) => l.uid === u)).sort((a, b) => dir > 0 ? b.track - a.track : a.track - b.track);
+    try {
+        for (const l of items) {
+            if (l.track + dir < 1) throw new Error('V1 is the lowest track.');
+            await App.call('move', { uid: l.uid, track: l.track + dir });
+        }
+    } catch (e) { App.status(e.message, true); }
+    await App.reload();
+}
+
+async function del() {
+    const sel = App.selectedLayers();
+    const uids = [...new Set(sel.map((l) => l.uid))];
+    if (!uids.length) return;
+    const ok = await App.dialog('Delete ' + uids.length + ' title' + (uids.length > 1 ? 's' : '') + ' from the timeline?', { kind: 'list', items: ['Delete'], value: 'Delete' });
+    if (!ok) return;
+    try { await App.call('remove', { uids }); } catch (e) { App.status(e.message, true); }
+    App.layers = App.layers.filter((l) => !uids.includes(l.uid));
+    App.selected = new Set();
+    App.gen++;
+    App.emit('layers'); App.emit('selection'); App.emit('frame');
+}
+
+// Follows the timeline selection: when it changes to something with Text
+// Animator titles in it, they are loaded.
+let lastSel = '';
+async function pollSelection() {
+    // Resolve's playhead is followed either way, for the timing bar.
+    if (!$('follow').checked && !App.busy && !Stage.playing && !Stage.drag) { try { await App.refreshResolveFrame(); } catch { /* later */ } return; }
+    if (!$('follow').checked || App.busy || Stage.drag || Stage.playing || Timebar.drag || !$('modal').classList.contains('hidden') || Layouts.open) return;
+    try {
+        await App.refreshResolveFrame();
+        const ids = (await App.call('selectionIds')).join(',');
+        if (ids !== lastSel) {
+            lastSel = ids;
+            if (ids) await App.load('selection');
+        }
+    } catch (e) { /* Resolve busy or no timeline: try again later */ }
+}
+
+function typing() {
+    const a = document.activeElement;
+    return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT');
+}
+
+window.addEventListener('DOMContentLoaded', async () => {
+    Stage.init();
+    Timebar.init();
+    Inspector.init();
+    Quick.init();
+    Side.init();
+    App.on('layers', renderLayers);
+    App.on('selection', renderLayers);
+    App.on('values', () => { for (const li of $('layerList').children) { const l = App.layer(li.dataset.key); if (l) li.querySelector('.t').textContent = App.label(l); } });
+    App.on('frame', renderTransport);
+
+    $('loadSel').onclick = () => App.load('selection');
+    // Load at Frame: the titles under Resolve's playhead, with that frame as
+    // the reference.
+    $('loadHead').onclick = async () => {
+        try { await App.refreshInfo(); } catch (e) { App.status(e.message, true); return; }
+        App.frame = App.info.playhead;
+        await App.load('playhead');
+        await App.grabReference(App.info.playhead);
+    };
+    $('grabRef').onclick = () => App.grabReference();
+    // The reference stands in only where the timeline has nothing but titles:
+    // over real footage it would double-expose the picture, still or playing.
+    const showRef = () => {
+        const r = App.reference, img = $('refImg');
+        const want = r && r.data && $('showRef').checked ? r.data : null;
+        if (want && img.getAttribute('src') !== want) img.src = want;
+        if (!want) img.removeAttribute('src');
+        img.style.opacity = String($('refOpacity').value / 100);
+        const over = App.showFootage && App.hasFootage(App.frame);
+        img.style.visibility = want && !over ? 'visible' : 'hidden';
+        $('refInfo').textContent = r ? App.tc(r.frame) + (want && over ? ' (hidden over footage)' : '') : '';
+        Stage.layout();
+    };
+    App.on('reference', showRef);
+    App.on('frame', () => {
+        const img = $('refImg');
+        if (!img.getAttribute('src')) return;
+        const over = App.showFootage && App.hasFootage(App.frame);
+        img.style.visibility = over ? 'hidden' : 'visible';
+        $('refInfo').textContent = App.tc(App.reference.frame) + (over ? ' (hidden over footage)' : '');
+    });
+    $('showRef').onchange = showRef;
+    $('refOpacity').oninput = showRef;
+    $('addText').onclick = addText;
+    $('dupe').onclick = duplicate;
+    $('trackUp').onclick = () => changeTrack(1);
+    $('trackDown').onclick = () => changeTrack(-1);
+    $('del').onclick = del;
+    $('saveLayout').onclick = () => Layouts.save();
+    $('placeLayout').onclick = () => Layouts.pick();
+    $('play').onclick = () => Stage.togglePlay();
+    $('undo').onclick = () => App.undo();
+    // Footage: off renders the titles alone. Remembered between sessions.
+    try { $('footageSw').checked = localStorage.getItem('ta.footage') !== '0'; } catch { /* default on */ }
+    const applyFootage = () => {
+        App.showFootage = $('footageSw').checked;
+        try { localStorage.setItem('ta.footage', App.showFootage ? '1' : '0'); } catch { /* per-viewer */ }
+        $('pausedNote').classList.toggle('hidden', App.showFootage);
+        App.emit('reference');
+        Stage.request();
+    };
+    $('footageSw').onchange = applyFootage;
+    try { $('sound').checked = localStorage.getItem('ta.sound') !== '0'; } catch { /* default on */ }
+    $('sound').onchange = () => { try { localStorage.setItem('ta.sound', $('sound').checked ? '1' : '0'); } catch { /* per-viewer */ } if (!$('sound').checked) Sound.stop(); };
+    applyFootage();
+    // Keep on Top, remembered between sessions.
+    try { $('onTop').checked = localStorage.getItem('ta.onTop') === '1'; } catch { /* default off */ }
+    const applyOnTop = () => window.ta.onTop($('onTop').checked).catch(() => {});
+    $('onTop').onchange = () => { try { localStorage.setItem('ta.onTop', $('onTop').checked ? '1' : '0'); } catch { /* per-viewer */ } applyOnTop(); };
+    if ($('onTop').checked) applyOnTop();
+    $('redo').onclick = () => App.redo();
+    $('prevKey').onclick = () => { const k = keyFrames().filter((f) => f < App.frame); if (k.length) App.setFrame(k[k.length - 1]); };
+    $('nextKey').onclick = () => { const k = keyFrames().find((f) => f > App.frame); if (k !== undefined) App.setFrame(k); };
+    $('fromResolve').onclick = async () => { await App.refreshInfo(); App.setFrame(App.info.playhead); };
+    $('toResolve').onclick = () => App.call('playhead', { frame: App.frame }).catch((e) => App.status(e.message, true));
+
+    window.addEventListener('keydown', (e) => {
+        if (typing() || !$('modal').classList.contains('hidden') || Layouts.open) return;
+        const step = e.shiftKey ? 10 : 1;
+        if (e.key === ' ') { e.preventDefault(); Stage.togglePlay(); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); Stage.nudge(-step, 0); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); Stage.nudge(step, 0); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); Stage.nudge(0, -step); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); Stage.nudge(0, step); }
+        else if (e.key === ',') App.setFrame(App.frame - step);
+        else if (e.key === '.') App.setFrame(App.frame + step);
+        else if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); App.select(App.layers.map((l) => l.key)); }
+        else if ((e.metaKey || e.ctrlKey) && e.key === 'd') { e.preventDefault(); duplicate(); }
+        else if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) App.redo(); else App.undo(); }
+        else if (e.key === 'Escape') App.select([]);
+        else if (e.key === 'Enter' && App.selected.size === 1) { e.preventDefault(); Stage.editText(App.selectedLayers()[0]); }
+    });
+
+    try {
+        const cached = await App.call('describe', {});
+        if (cached) App.described = cached;
+        await App.refreshInfo();
+        App.frame = App.info.playhead;
+        App.loadReference();
+        App.refreshFootage();
+        App.status('Timeline "' + App.info.name + '"');
+        lastSel = (await App.call('selectionIds')).join(',');
+        if (lastSel) await App.load('selection');
+        else Stage.layout();
+    } catch (e) {
+        App.status(e.message, true);
+    }
+    setInterval(pollSelection, 900);
+});

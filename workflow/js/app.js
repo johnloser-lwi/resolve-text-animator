@@ -1,0 +1,343 @@
+// Shared state and the calls every part of the window makes.
+/* global TA_SCHEMA */
+const $ = (id) => document.getElementById(id);
+
+const App = {
+    info: null,             // the timeline: name, fps, start, end, width, height, playhead
+    layers: [],             // [{ key, uid, tool, name, track, start, end, leftOffset, values }]
+    selected: new Set(),    // layer keys
+    frame: 0,               // the panel's own frame (absolute timeline frame)
+    described: null,        // inputs' labels, ranges, options
+    bounds: new Map(),      // key -> { x1, y1, x2, y2, estimated } at App.frame, y down
+    gen: 0,                 // bumped by every edit: cached frames older than it are stale
+    busy: 0,
+    showFootage: true,   // off: the stage shows the titles alone, no footage
+    fontPending: 0,
+    listeners: { layers: [], selection: [], values: [], frame: [], reference: [] },
+
+    on(what, fn) { this.listeners[what].push(fn); },
+    emit(what) { for (const fn of this.listeners[what]) { try { fn(); } catch (e) { console.error(e); } } },
+
+    status(msg, isErr) {
+        const el = $('status');
+        el.textContent = msg || '';
+        el.classList.toggle('err', !!isErr);
+        if (isErr) console.warn(msg);
+    },
+
+    async call(name, arg) {
+        this.busy++;
+        try { return await window.ta[name](arg); }
+        catch (e) {
+            // Titles deleted or undone in Resolve leave the panel; once, after
+            // the burst of calls that found out.
+            if (e.gone && name !== 'layers') {
+                clearTimeout(this.goneTimer);
+                this.goneTimer = setTimeout(() => this.dropGone(), 150);
+            }
+            throw e;
+        }
+        finally { this.busy--; }
+    },
+
+    async dropGone() {
+        const before = this.layers.length;
+        await this.reload();
+        const lost = before - this.layers.length;
+        if (lost > 0) this.status(lost + ' title' + (lost > 1 ? 's were' : ' was') + ' removed in Resolve, so ' + (lost > 1 ? 'they have' : 'it has') + ' left the panel');
+    },
+
+    layer(key) { return this.layers.find((l) => l.key === key); },
+    selectedLayers() { return this.layers.filter((l) => this.selected.has(l.key)); },
+
+    select(keys, mode) {
+        if (mode === 'add') for (const k of keys) this.selected.add(k);
+        else if (mode === 'toggle') for (const k of keys) { if (this.selected.has(k)) this.selected.delete(k); else this.selected.add(k); }
+        else this.selected = new Set(keys);
+        this.emit('selection');
+    },
+
+    setFrame(f, quiet) {
+        const lo = this.rangeStart(), hi = this.rangeEnd() - 1;
+        f = Math.round(f);
+        if (this.layers.length) f = Math.max(lo, Math.min(hi, f));
+        if (f === this.frame) return;
+        this.frame = f;
+        if (!quiet) this.emit('frame');
+    },
+
+    rangeStart() { return this.layers.length ? Math.min(...this.layers.map((l) => l.start)) : (this.info ? this.info.start : 0); },
+    rangeEnd() { return this.layers.length ? Math.max(...this.layers.map((l) => l.end)) : (this.info ? this.info.end : 1); },
+
+    tc(f) {
+        const fps = Math.round(this.info ? this.info.fps : 24);
+        const fr = ((f % fps) + fps) % fps, s = Math.floor(f / fps) % 60, m = Math.floor(f / (fps * 60)) % 60, h = Math.floor(f / (fps * 3600));
+        return [h, m, s, fr].map((x) => String(x).padStart(2, '0')).join(':');
+    },
+
+    label(l) {
+        const s = String(l.values.textString || '').split('\n')[0].trim();
+        return s || l.name;
+    },
+
+    async refreshInfo() {
+        const was = this.info && this.info.uid;
+        this.info = await this.call('info');
+        this.resolveFrame = this.info.playhead;
+        // Another timeline: its own reference.
+        if (was && was !== this.info.uid) this.loadReference();
+        return this.info;
+    },
+
+    // Resolve's own playhead, shown on the timing bar.
+    resolveFrame: null,
+
+    // The layout reference: { frame, data } from Resolve, kept per timeline
+    // (in this panel's local storage) so it is there next time.
+    reference: null,
+    footage: [],   // [[start, end)] of clips that are not our titles
+    async refreshFootage() {
+        try { this.footage = await this.call('footage'); } catch { this.footage = []; }
+        this.emit('reference');
+    },
+    // Is there real picture under the titles at frame f?
+    hasFootage(f) { return this.footage.some(([s, e]) => f >= s && f < e); },
+    refKey() { return 'ta.ref.' + (this.info ? this.info.uid : ''); },
+    loadReference() {
+        try { this.reference = JSON.parse(localStorage.getItem(this.refKey()) || 'null'); } catch { this.reference = null; }
+        this.emit('reference');
+    },
+    async grabReference(frame) {
+        try {
+            if (!this.info) await this.refreshInfo();
+            const r = await this.call('reference', { frame });
+            if (!r.data) { this.status('Nothing but titles at ' + this.tc(r.frame) + ': no reference there'); return; }
+            this.reference = r;
+            try { localStorage.setItem(this.refKey(), JSON.stringify(r)); } catch { /* too big for storage: keep it for this session */ }
+            this.status('Reference: ' + this.tc(r.frame) + ', without the titles');
+            await this.refreshFootage();
+        } catch (e) { this.status(e.message, true); }
+    },
+    async refreshResolveFrame() {
+        const f = await this.call('playheadFrame');
+        if (f !== this.resolveFrame) { this.resolveFrame = f; this.emit('frame'); }
+    },
+
+    // Loads layers. mode 'selection' | 'playhead' | 'uids'.
+    async load(mode, uids) {
+        try {
+            await this.refreshInfo();
+            const frame = mode === 'playhead' ? this.frame || this.info.playhead : this.info.playhead;
+            const layers = await this.call('layers', { mode, frame, uids });
+            this.layers = layers;
+            this.selected = new Set(layers.map((l) => l.key));
+            this.bounds.clear();
+            // The saved labels are a stand-in until a real node has been asked
+            // this session: a newer plugin may have controls they lack.
+            if (layers.length && !this.describedLive) await this.describe(layers[0].key);
+            // Start on Resolve's playhead when it is over the layers, else
+            // where they have all come in.
+            const inRange = layers.some((l) => this.info.playhead >= l.start && this.info.playhead < l.end);
+            this.frame = inRange ? this.info.playhead : this.settledFrame(layers);
+            this.gen++;
+            this.status(layers.length ? `${layers.length} layer${layers.length > 1 ? 's' : ''} on "${this.info.name}"` : (mode === 'selection' ? 'No Text Animator titles selected' : 'No Text Animator titles at this frame'));
+            this.emit('layers');
+            this.emit('selection');
+            this.emit('frame');
+            this.refreshFootage();
+        } catch (e) {
+            this.status(e.message, true);
+        }
+    },
+
+    // A frame by which every layer has finished coming in (or its middle,
+    // when the clip is shorter).
+    settledFrame(layers) {
+        if (!layers.length) return this.info ? this.info.playhead : 0;
+        const fs = layers.map((l) => {
+            const v = l.values;
+            const done = l.start + (v.startTime || 0) + (v.duration || 0) + (v.stagger || 0) * 6 + 2;
+            return Math.min(done, Math.floor((l.start + l.end) / 2));
+        });
+        return Math.min(Math.max(...fs), Math.min(...layers.map((l) => l.end)) - 1);
+    },
+
+    async describe(key) {
+        try { this.described = await this.call('describe', { key }); this.describedLive = true; } catch (e) { this.status(e.message, true); }
+    },
+
+    // Writes values to layers (all selected by default) and updates the local
+    // copy at once, so the inspector and the stage don't wait for Resolve.
+    async edit(values, opts = {}) {
+        const keys = opts.perKey ? Object.keys(opts.perKey) : (opts.keys || [...this.selected]);
+        if (!keys.length) return;
+        if (opts.record !== false) this.record(keys, values, opts);
+        for (const k of keys) {
+            const l = this.layer(k);
+            if (l) Object.assign(l.values, opts.perKey ? opts.perKey[k] : values);
+        }
+        // Until a font change has been written and read back, the node's
+        // style menu still lists the old family's styles.
+        const fontChange = (values ? [values] : Object.values(opts.perKey || {})).some((v) => v.fontFamily || v.fontStyle);
+        if (fontChange) this.fontPending++;
+        this.gen++;
+        this.emit('values');
+        try {
+            await this.call('write', opts.perKey ? { perKey: opts.perKey, undo: opts.undo, label: opts.label } : { keys, values, undo: opts.undo, label: opts.label });
+            // A font change also changes what the style menu holds: read back.
+            const all = values ? [values] : Object.values(opts.perKey || {});
+            if (all.some((v) => v.fontFamily || v.fontStyle || v.textString !== undefined)) {
+                for (const k of keys) { const l = this.layer(k); if (l) l.values = await this.call('read', { key: k }); }
+                this.emit('values');
+            }
+        } catch (e) {
+            this.status(e.message, true);
+        }
+        if (fontChange) { this.fontPending--; this.emit('values'); }
+        this.gen++;
+        this.emit('frame');
+    },
+
+    // The panel's own undo. Resolve keeps one undo step per title, so an edit
+    // to five layers would take five Cmd-Z there; here it takes one.
+    history: [],
+    future: [],
+    pendingUndo: null,
+
+    record(keys, values, opts) {
+        const undo = opts.undo || 'both';
+        if (undo === 'none') return;
+        const before = {}, after = {};
+        for (const k of keys) {
+            const l = this.layer(k);
+            if (!l) continue;
+            const nv = opts.perKey ? opts.perKey[k] : values;
+            const names = Object.keys(nv);
+            // Changing the text re-maps its styling, so both come back together.
+            if (names.includes('textString') && !names.includes('textStyles')) names.push('textStyles');
+            if (names.includes('fontFamily') || names.includes('fontStyle')) names.push('fontFamily', 'fontStyle');
+            before[k] = {};
+            for (const n of new Set(names)) before[k][n] = JSON.parse(JSON.stringify(l.values[n] ?? null));
+            after[k] = JSON.parse(JSON.stringify(nv));
+        }
+        // A drag on the stage has already moved the layers on screen by its
+        // first write, so it says what they were before it started.
+        if (opts.before) for (const k of Object.keys(before)) if (opts.before[k]) before[k] = JSON.parse(JSON.stringify(opts.before[k]));
+        if (undo === 'begin') { this.pendingUndo = before; return; }
+        const entry = { label: opts.label || 'Edit', before: undo === 'end' && this.pendingUndo ? this.pendingUndo : before, after };
+        this.pendingUndo = null;
+        this.history.push(entry);
+        if (this.history.length > 200) this.history.shift();
+        this.future = [];
+    },
+
+    async undo() {
+        const e = this.history.pop();
+        if (!e) { this.status('Nothing to undo in the panel'); return; }
+        this.future.push(e);
+        await this.replay(e.before, 'Undo ' + e.label);
+    },
+
+    async redo() {
+        const e = this.future.pop();
+        if (!e) { this.status('Nothing to redo'); return; }
+        this.history.push(e);
+        await this.replay(e.after, 'Redo ' + e.label);
+    },
+
+    async replay(perKey, label) {
+        const present = {};
+        for (const [k, v] of Object.entries(perKey)) if (this.layer(k)) present[k] = v;
+        if (!Object.keys(present).length) { this.status('Those layers are no longer loaded'); return; }
+        await this.edit(null, { perKey: present, label, record: false });
+        this.status(label);
+    },
+
+    // Values a copy of a layer carries (fonts by name, not menu position).
+    copyValues(l) {
+        const v = {};
+        for (const n of TA_SCHEMA.INPUTS) if (n !== 'textFont' && n !== 'textStyle' && l.values[n] !== undefined) v[n] = l.values[n];
+        v.fontFamily = l.values.fontFamily;
+        v.fontStyle = l.values.fontStyle;
+        return v;
+    },
+
+    // A small dialog: a text field (kind 'text') or a pick list (kind 'list').
+    dialog(title, opts) {
+        return new Promise((resolve) => {
+            const modal = $('modal'), body = $('modalBody');
+            $('modalTitle').textContent = title;
+            body.innerHTML = '';
+            let value = opts.value || '';
+            if (opts.kind === 'list') {
+                if (!opts.items.length) body.innerHTML = '<div class="dim">' + (opts.empty || 'Nothing here yet.') + '</div>';
+                for (const it of opts.items) {
+                    const d = document.createElement('div');
+                    d.className = 'item';
+                    d.textContent = it;
+                    d.onclick = () => { value = it; for (const c of body.children) c.classList.toggle('on', c === d); };
+                    d.ondblclick = () => { value = it; done(true); };
+                    body.appendChild(d);
+                }
+            } else {
+                const inp = document.createElement('input');
+                inp.value = value;
+                inp.placeholder = opts.placeholder || '';
+                inp.oninput = () => { value = inp.value; };
+                inp.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
+                body.appendChild(inp);
+                setTimeout(() => inp.focus(), 0);
+            }
+            const done = (ok) => { modal.classList.add('hidden'); resolve(ok && value ? value : null); };
+            $('modalOk').onclick = () => done(true);
+            $('modalCancel').onclick = () => done(false);
+            modal.classList.remove('hidden');
+        });
+    },
+};
+
+// Re-reads the loaded clips (positions and values), keeping the selection.
+App.reload = async function (extraUids) {
+    const uids = [...new Set(this.layers.map((l) => l.uid).concat(extraUids || []))];
+    const sel = new Set(this.selected);
+    try {
+        await this.refreshInfo();
+        const layers = await this.call('layers', { mode: 'uids', uids });
+        this.layers = layers;
+        this.selected = new Set(layers.filter((l) => sel.has(l.key)).map((l) => l.key));
+        this.bounds.clear();
+        this.gen++;
+        this.emit('layers');
+        this.emit('selection');
+        this.emit('frame');
+    } catch (e) {
+        this.status(e.message, true);
+    }
+};
+
+// How many units a layer animates (an estimate, for drawing its timing).
+App.units = function (l, out) {
+    const v = l.values;
+    const mode = out && !v.linkOut ? v.outGroupMode : v.groupMode;
+    const t = String(v.textString || '');
+    if (mode === 0) return Math.max(1, t.replace(/\s/g, '').length);
+    if (mode === 1) return Math.max(1, t.split(/\s+/).filter(Boolean).length);
+    if (mode === 2) return Math.max(1, t.split('\n').length);
+    return 1;
+};
+
+// The entrance and exit spans of a layer, in timeline frames.
+App.spans = function (l) {
+    const v = l.values;
+    const n = this.units(l, false);
+    const inS = l.start + (v.startTime || 0);
+    const inE = inS + (v.duration || 0) + (v.stagger || 0) * (n - 1);
+    let out = null;
+    if (v.enableOut) {
+        const m = this.units(l, true);
+        const len = v.linkOut ? (v.duration || 0) + (v.stagger || 0) * (m - 1) : (v.outDuration || 0) + (v.outStagger || 0) * (m - 1);
+        const end = l.end - (v.outOffset || 0);
+        out = [end - len, end];
+    }
+    return { in: v.enableIn ? [inS, inE] : null, out };
+};

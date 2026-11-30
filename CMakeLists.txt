@@ -226,3 +226,10 @@ if(MSVC)
   set_property(TARGET texttest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_compile_definitions(texttest PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
+
+# The easing curves as JSON, to check the layout panel's copy of them.
+add_executable(easingdump tools/easingdump.cpp)
+target_link_libraries(easingdump PRIVATE rta_core)
+if(MSVC)
+  set_property(TARGET easingdump PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
