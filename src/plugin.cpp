@@ -222,6 +222,7 @@ const ToggleGroup kToggleGroups[] = {
     {"presetFiles", "Preset Files"},
     {"textMain", "Text"},
     {"textLayout", "Layout"},
+    {"textBulletGroup", "Bullets"},
     {"textOutlineGroup", "Outline"},
     {"textShadowGroup", "Shadow"},
     {"textBackgroundGroup", "Background"},
@@ -297,6 +298,19 @@ const LayoutEntry kLayout[] = {
     {"textAnchorV", kSecText, "textLayout"},
     {"textJustify", kSecText, "textLayout"},
     {"textWrap", kSecText, "textLayout"},
+    {"textBulletGroup", kSecText, nullptr},
+    {"textBullets", kSecText, "textBulletGroup"},
+    {"textBulletType", kSecText, "textBulletGroup"},
+    {"textBulletText", kSecText, "textBulletGroup"},
+    {"textBulletImage", kSecText, "textBulletGroup"},
+    {"textBulletStart", kSecText, "textBulletGroup"},
+    {"textBulletSize", kSecText, "textBulletGroup"},
+    {"textBulletOwnColor", kSecText, "textBulletGroup"},
+    {"textBulletColor", kSecText, "textBulletGroup"},
+    {"textBulletGap", kSecText, "textBulletGroup"},
+    {"textBulletIndent", kSecText, "textBulletGroup"},
+    {"textBulletOffset", kSecText, "textBulletGroup"},
+    {"textBulletSkipFirst", kSecText, "textBulletGroup"},
     {"textOutlineGroup", kSecText, nullptr},
     {"textOutline", kSecText, "textOutlineGroup"},
     {"textOutlineColor", kSecText, "textOutlineGroup"},
@@ -722,6 +736,18 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     _textAnchorV = fetchChoiceParam("textAnchorV");
     _textJustify = fetchChoiceParam("textJustify");
     _textWrap = fetchDoubleParam("textWrap");
+    _textBullets = fetchBooleanParam("textBullets");
+    _textBulletType = fetchChoiceParam("textBulletType");
+    _textBulletText = fetchStringParam("textBulletText");
+    _textBulletImage = fetchStringParam("textBulletImage");
+    _textBulletStart = fetchIntParam("textBulletStart");
+    _textBulletSize = fetchDoubleParam("textBulletSize");
+    _textBulletOwnColor = fetchBooleanParam("textBulletOwnColor");
+    _textBulletColor = fetchRGBAParam("textBulletColor");
+    _textBulletGap = fetchDoubleParam("textBulletGap");
+    _textBulletIndent = fetchDoubleParam("textBulletIndent");
+    _textBulletOffset = fetchDouble2DParam("textBulletOffset");
+    _textBulletSkipFirst = fetchBooleanParam("textBulletSkipFirst");
     _textOutline = fetchBooleanParam("textOutline");
     _textOutlineColor = fetchRGBAParam("textOutlineColor");
     _textOutlineWidth = fetchDoubleParam("textOutlineWidth");
@@ -942,6 +968,8 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     // it invites the two to disagree.
     bool noOverrides = false, oneElement = false, textOn = false, macro = false;
     bool springIn = false, springOut = false;
+    int bulletType = 0;
+    bool bulletsOn = false, bulletOwnColor = false;
     try {
       std::string m, sp;
       _mergeAt->getValue(m);
@@ -955,6 +983,9 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
       springIn = e == int(rta::Easing::Spring);
       _outEasing->getValue(e);
       springOut = e == int(rta::Easing::Spring);
+      bulletsOn = _textBullets->getValue();
+      _textBulletType->getValue(bulletType);
+      bulletOwnColor = _textBulletOwnColor->getValue();
     } catch (...) {
     }
     for (int i = 0; i < kLayoutCount; ++i) {
@@ -970,6 +1001,17 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
         else if (std::strcmp(name, "springBounce") == 0) hidden = !springIn;
         else if (std::strcmp(name, "outSpringBounce") == 0) hidden = !springOut;
         else if (std::strcmp(name, "bridgeRadius") == 0) hidden = !_showLegacyPad;
+        // Bullets: off, only their switch; then only what the chosen bullet uses.
+        else if (std::strncmp(name, "textBullet", 10) == 0 && std::strcmp(name, "textBulletGroup") != 0 &&
+                 !bulletsOn)
+          hidden = true;
+        else if (std::strcmp(name, "textBulletText") == 0)
+          hidden = bulletType != int(rta::BulletType::CustomText);
+        else if (std::strcmp(name, "textBulletImage") == 0)
+          hidden = bulletType != int(rta::BulletType::Image);
+        else if (std::strcmp(name, "textBulletStart") == 0)
+          hidden = !(bulletType >= int(rta::BulletType::NumberDot) && bulletType <= int(rta::BulletType::CustomText));
+        else if (std::strcmp(name, "textBulletColor") == 0) hidden = !bulletOwnColor;
         // Retired: defined so old projects load, never shown.
         else if (std::strcmp(name, "startBlurSamples") == 0 || std::strcmp(name, "minBlobArea") == 0)
           hidden = true;
@@ -1104,6 +1146,24 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     s.anchorV = rta::VAnchor(choiceAt(_textAnchorV, t, 0, 2));
     s.justify = rta::HAlign(choiceAt(_textJustify, t, 0, 2));
     s.wrapWidth = float(_textWrap->getValueAtTime(t));
+    s.bullets = _textBullets->getValueAtTime(t);
+    if (s.bullets) {
+      s.bulletType = rta::BulletType(choiceAt(_textBulletType, t, 0, rta::kBulletTypeCount - 1));
+      _textBulletText->getValueAtTime(t, s.bulletCustom);
+      _textBulletImage->getValueAtTime(t, s.bulletImage);
+      s.bulletStart = _textBulletStart->getValueAtTime(t);
+      s.bulletSize = float(_textBulletSize->getValueAtTime(t));
+      s.bulletOwnColor = _textBulletOwnColor->getValueAtTime(t);
+      _textBulletColor->getValueAtTime(t, r, g, b, a);
+      s.bulletColor = rta::TextColor{float(r), float(g), float(b), float(a)};
+      s.bulletGap = float(_textBulletGap->getValueAtTime(t));
+      s.bulletIndent = float(_textBulletIndent->getValueAtTime(t));
+      double bx = 0, by = 0;
+      _textBulletOffset->getValueAtTime(t, bx, by);
+      s.bulletOffsetX = float(bx);
+      s.bulletOffsetY = float(by);
+      s.bulletSkipFirst = _textBulletSkipFirst->getValueAtTime(t);
+    }
     s.outline = _textOutline->getValueAtTime(t);
     _textOutlineColor->getValueAtTime(t, r, g, b, a);
     s.outlineColor = rta::TextColor{float(r), float(g), float(b), float(a)};
@@ -1535,6 +1595,8 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     }
     // Picking Spring shows its Bounce. No return: nothing else here reacts to it.
     if (name == "easing" || name == "outEasing") syncVisibility();
+    // The bullet's own controls follow its switch, its type and Own Color.
+    if (name == "textBullets" || name == "textBulletType" || name == "textBulletOwnColor") syncVisibility();
     if (name == rta::kParamClickMode) {
       // Picking an order that nothing reads would look broken, so the Order
       // mode switches Order to Manual with it; Order and Link work on the
@@ -1730,6 +1792,14 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
   OFX::Double2DParam *_textCenter = nullptr, *_textShadowOffset = nullptr;
   OFX::IntParam *_charFirst = nullptr, *_charLast = nullptr;
   OFX::StringParam* _charSelection = nullptr;
+  // Bullets.
+  OFX::BooleanParam *_textBullets = nullptr, *_textBulletOwnColor = nullptr, *_textBulletSkipFirst = nullptr;
+  OFX::ChoiceParam* _textBulletType = nullptr;
+  OFX::StringParam *_textBulletText = nullptr, *_textBulletImage = nullptr;
+  OFX::IntParam* _textBulletStart = nullptr;
+  OFX::DoubleParam *_textBulletSize = nullptr, *_textBulletGap = nullptr, *_textBulletIndent = nullptr;
+  OFX::RGBAParam* _textBulletColor = nullptr;
+  OFX::Double2DParam* _textBulletOffset = nullptr;
   std::vector<std::string> _families;      // the Font list, as described
   std::vector<std::string> _styleOptions;  // what the Style list holds right now
   std::string _lastText;                   // the text before an edit, to move styling with it
@@ -3023,6 +3093,107 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->setRange(0.0, 1.0);
     p->setDisplayRange(0.0, 1.0);
     p->setDefault(0.0);
+    addParam(page, p);
+  }
+
+  // Bullets: one before every line of the text -- every line break starts an
+  // item, however many lines it wraps onto, and the wrapped lines line up with
+  // the text. Each bullet belongs to its item's first character, so it
+  // animates with its line, word or character.
+  defineToggleGroup(desc, page, "textBulletGroup", "Bullets");
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("textBullets");
+    p->setLabels("Bullets", "Bullets", "Bullets");
+    p->setHint("A bullet before every line of the text. Wrapped lines line up with the text, not the bullet.");
+    p->setDefault(false);
+    addParam(page, p);
+  }
+  {
+    OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam("textBulletType");
+    p->setLabels("Bullet", "Bullet", "Bullet");
+    p->setHint("A shape, a numbering style, your own text (# is the item's number) or a picture file.");
+    for (int k = 0; k < rta::kBulletTypeCount; ++k) p->appendOption(rta::bulletTypeName(rta::BulletType(k)));
+    p->setDefault(0);
+    addParam(page, p);
+  }
+  {
+    OFX::StringParamDescriptor* p = desc.defineStringParam("textBulletText");
+    p->setLabels("Custom Text", "Custom Text", "Custom Bullet Text");
+    p->setHint("What each bullet says. # becomes the item's number: \"Step #:\" gives Step 1:, Step 2: ...");
+    p->setDefault("#.");
+    addParam(page, p);
+  }
+  {
+    OFX::StringParamDescriptor* p = desc.defineStringParam("textBulletImage");
+    p->setLabels("Image", "Image", "Bullet Image");
+    p->setHint("A picture file (PNG with transparency works best), drawn as tall as the text's capitals.");
+    p->setStringType(OFX::eStringTypeFilePath);
+    p->setFilePathExists(true);
+    p->setDefault("");
+    addParam(page, p);
+  }
+  {
+    OFX::IntParamDescriptor* p = desc.defineIntParam("textBulletStart");
+    p->setLabels("Start Number", "Start", "Bullet Start Number");
+    p->setHint("The first item's number. Letters and Roman numerals count the same way: 3 is c, iii.");
+    p->setRange(-9999, 9999);
+    p->setDisplayRange(0, 20);
+    p->setDefault(1);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textBulletSize");
+    p->setLabels("Size", "Size", "Bullet Size");
+    p->setHint("1 suits the text; 2 is twice as big.");
+    p->setRange(0.05, 10.0);
+    p->setDisplayRange(0.25, 3.0);
+    p->setDefault(1.0);
+    addParam(page, p);
+  }
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("textBulletOwnColor");
+    p->setLabels("Own Color", "Own Color", "Bullet Own Color");
+    p->setHint("Off, bullets take the text's colour (and a picture keeps its own). On, they take the colour below; a picture is tinted with it.");
+    p->setDefault(false);
+    addParam(page, p);
+  }
+  {
+    OFX::RGBAParamDescriptor* p = desc.defineRGBAParam("textBulletColor");
+    p->setLabels("Bullet Color", "Color", "Bullet Color");
+    p->setDefault(1.0, 0.8, 0.2, 1.0);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textBulletGap");
+    p->setLabels("Gap", "Gap", "Bullet Gap");
+    p->setHint("Space between a bullet and its text, as a fraction of the font size.");
+    p->setRange(-2.0, 10.0);
+    p->setDisplayRange(0.0, 2.0);
+    p->setDefault(0.5);
+    addParam(page, p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("textBulletIndent");
+    p->setLabels("Indent", "Indent", "Bullet Indent");
+    p->setHint("Space before the bullets, as a fraction of the font size: moves the list in from a heading or the edge.");
+    p->setRange(-10.0, 20.0);
+    p->setDisplayRange(0.0, 3.0);
+    p->setDefault(0.0);
+    addParam(page, p);
+  }
+  {
+    OFX::Double2DParamDescriptor* p = desc.defineDouble2DParam("textBulletOffset");
+    p->setLabels("Offset", "Offset", "Bullet Offset");
+    p->setHint("Nudges the bullets across and up, as a fraction of the font size.");
+    p->setDefault(0.0, 0.0);
+    p->setDisplayRange(-0.5, -0.5, 0.5, 0.5);
+    addParam(page, p);
+  }
+  {
+    OFX::BooleanParamDescriptor* p = desc.defineBooleanParam("textBulletSkipFirst");
+    p->setLabels("Skip First Line", "Skip First", "Bullet Skip First Line");
+    p->setHint("No bullet on the first line, for a heading above the list. Numbering starts on the next line.");
+    p->setDefault(false);
     addParam(page, p);
   }
 

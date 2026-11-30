@@ -1,6 +1,7 @@
 #include "segmentation.h"
 
 #include <algorithm>
+#include <map>
 #include <climits>
 #include <cmath>
 #include <functional>
@@ -451,6 +452,10 @@ void applyLinks(Segmentation& seg, const std::vector<std::vector<int>>& linkGrou
       std::vector<int> next(lineCount, 0);
       for (Group& g : out)
         if (g.line >= 0 && size_t(g.line) < next.size()) g.indexInLine = next[size_t(g.line)]++;
+      // And per row, where groups carry rows (Group::row).
+      std::map<int, int> nextInRow;
+      for (Group& g : out)
+        if (g.row >= 0) g.indexInRow = nextInRow[g.row]++;
 
       seg.groups.swap(out);
     }

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -19,6 +20,10 @@
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
+// Image bullets: PNG, JPEG and the like, static for the same reason.
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 
 namespace rta {
 namespace {
@@ -252,6 +257,7 @@ struct LoadedFont {
   std::vector<unsigned char> data;
   stbtt_fontinfo info{};
   int ascent = 0, descent = 0, lineGap = 0;  // font units
+  int xHeight = 0, capHeight = 0;            // font units, measured from x and H
   std::string key;
 };
 
@@ -276,6 +282,11 @@ std::shared_ptr<const LoadedFont> loadFace(const FontFace& face) {
   const int offset = stbtt_GetFontOffsetForIndex(f->data.data(), face.index);
   if (offset < 0 || !stbtt_InitFont(&f->info, f->data.data(), offset)) return nullptr;
   stbtt_GetFontVMetrics(&f->info, &f->ascent, &f->descent, &f->lineGap);
+  {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    f->xHeight = stbtt_GetCodepointBox(&f->info, 'x', &x0, &y0, &x1, &y1) && y1 > 0 ? y1 : f->ascent / 2;
+    f->capHeight = stbtt_GetCodepointBox(&f->info, 'H', &x0, &y0, &x1, &y1) && y1 > 0 ? y1 : f->ascent * 7 / 10;
+  }
   std::lock_guard<std::mutex> lock(fontMutex());
   auto& slot = (*cache)[key];
   if (!slot) slot = f;
@@ -852,6 +863,21 @@ uint64_t TextSettings::hash() const {
   fnvv(h, backgroundPadding);
   fnvv(h, backgroundRadius);
   fnvv(h, backgroundPerLine);
+  fnvv(h, bullets);
+  if (bullets) {
+    fnvv(h, bulletType);
+    fnvs(h, bulletCustom);
+    fnvs(h, bulletImage);
+    fnvv(h, bulletStart);
+    fnvv(h, bulletSize);
+    fnvv(h, bulletOwnColor);
+    fnvv(h, bulletColor);
+    fnvv(h, bulletIndent);
+    fnvv(h, bulletGap);
+    fnvv(h, bulletOffsetX);
+    fnvv(h, bulletOffsetY);
+    fnvv(h, bulletSkipFirst);
+  }
   for (const CharStyle& st : styles) {
     fnvv(h, st.set);
     if (st.set & CharStyle::kFamily) fnvs(h, st.family);
@@ -864,10 +890,391 @@ uint64_t TextSettings::hash() const {
   return h;
 }
 
+// ================================================================= marks
+//
+// Everything the text draws -- a character, a bullet shape, a bullet picture --
+// is a Mark: coverage, an outline round it and (for a picture) its own colours,
+// relative to an anchor. One compositing path (renderText's put) gives each
+// the text's fill, outline and shadow, so a bullet is styled like its text.
+
+namespace {
+
+struct Mark {
+  int x = 0, y = 0, w = 0, h = 0;  // relative to the anchor, pixels, y down
+  std::vector<float> fill;         // w*h coverage, 0..1
+  std::vector<float> outline;      // w*h outline coverage (under the fill too), or empty
+  std::vector<float> rgb;          // w*h*3 colour premultiplied by fill, or empty: one colour
+  bool empty() const { return w <= 0 || h <= 0; }
+};
+
+// The ink a mark puts down, relative to its anchor; empty if none.
+RectI markInk(const Mark& m) {
+  RectI r;
+  for (int j = 0; j < m.h; ++j)
+    for (int i = 0; i < m.w; ++i)
+      if (m.fill[size_t(j) * m.w + i] > 1.0f / 255.0f) r.unionWith(RectI{m.x + i, m.y + j, m.x + i + 1, m.y + j + 1});
+  return r;
+}
+
+// A glyph as a mark, anchored at its pen origin on the baseline. The outline
+// comes from a distance field, so it is round at every corner and as thick
+// everywhere as it says; none when outlinePx is under a quarter pixel.
+Mark glyphMark(const LoadedFont& font, int glyph, float scale, float outlinePx) {
+  Mark m;
+  const std::shared_ptr<const GlyphBitmap> fill = glyphBitmap(font, glyph, scale, 0);
+  std::shared_ptr<const GlyphBitmap> sdf;
+  int pad = 0;
+  if (outlinePx >= 0.25f) {
+    pad = int(std::ceil(outlinePx)) + 2;
+    sdf = glyphBitmap(font, glyph, scale, pad);
+  }
+  RectI r{fill->x, fill->y, fill->x + fill->w, fill->y + fill->h};
+  if (sdf) r.unionWith(RectI{sdf->x, sdf->y, sdf->x + sdf->w, sdf->y + sdf->h});
+  if (r.empty()) return m;
+  m.x = r.x1;
+  m.y = r.y1;
+  m.w = r.width();
+  m.h = r.height();
+  m.fill.assign(size_t(m.w) * m.h, 0.0f);
+  for (int j = 0; j < fill->h; ++j)
+    for (int i = 0; i < fill->w; ++i)
+      m.fill[size_t(fill->y + j - m.y) * m.w + (fill->x + i - m.x)] = fill->pixels[size_t(j) * fill->w + i] / 255.0f;
+  if (sdf) {
+    m.outline.assign(size_t(m.w) * m.h, 0.0f);
+    const float distScale = 220.0f / float(pad);
+    for (int j = 0; j < sdf->h; ++j)
+      for (int i = 0; i < sdf->w; ++i) {
+        const float v = float(sdf->pixels[size_t(j) * sdf->w + i]);
+        const float outside = (220.0f - v) / distScale;  // pixels outside the glyph edge
+        m.outline[size_t(sdf->y + j - m.y) * m.w + (sdf->x + i - m.x)] =
+            std::clamp(outlinePx - outside + 0.5f, 0.0f, 1.0f);
+      }
+  }
+  return m;
+}
+
+// ---- bullet shapes, as signed distances (pixels, negative inside)
+
+using Pt = std::pair<float, float>;
+
+float sdSegment(float px, float py, Pt a, Pt b) {
+  const float pax = px - a.first, pay = py - a.second;
+  const float bax = b.first - a.first, bay = b.second - a.second;
+  const float h = std::clamp((pax * bax + pay * bay) / std::max(1e-6f, bax * bax + bay * bay), 0.0f, 1.0f);
+  return std::hypot(pax - bax * h, pay - bay * h);
+}
+
+float sdPolygon(float px, float py, const std::vector<Pt>& v) {
+  float d = 1e30f, sgn = 1.0f;
+  const size_t n = v.size();
+  for (size_t i = 0, j = n - 1; i < n; j = i, ++i) {
+    d = std::min(d, sdSegment(px, py, v[j], v[i]));
+    const float xi = v[i].first, yi = v[i].second, xj = v[j].first, yj = v[j].second;
+    if ((yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) sgn = -sgn;
+  }
+  return sgn * d;
+}
+
+float sdPolyline(float px, float py, const std::vector<Pt>& v) {
+  float d = 1e30f;
+  for (size_t i = 1; i < v.size(); ++i) d = std::min(d, sdSegment(px, py, v[i - 1], v[i]));
+  return d;
+}
+
+float sdBox(float px, float py, float hw, float hh) {
+  const float qx = std::fabs(px) - hw, qy = std::fabs(py) - hh;
+  return std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f);
+}
+
+std::vector<Pt> diamondPts(float r) { return {{0.0f, -r}, {r, 0.0f}, {0.0f, r}, {-r, 0.0f}}; }
+
+// A shape's distance at (x, y) from its centre, for a unit u: the text's
+// x-height times the bullet's size. Proportions are chosen so the shapes look
+// alike in weight next to each other and next to lowercase letters.
+float shapeDistance(BulletType t, float x, float y, float u) {
+  const float stroke = std::max(0.9f, 0.1f * u);  // hollow shapes' line
+  switch (t) {
+    case BulletType::Disc:
+      return std::hypot(x, y) - 0.3f * u;
+    case BulletType::Circle:
+      return std::fabs(std::hypot(x, y) - (0.32f * u - stroke * 0.5f)) - stroke * 0.5f;
+    case BulletType::Square:
+      return sdBox(x, y, 0.26f * u, 0.26f * u);
+    case BulletType::HollowSquare: {
+      const float a = 0.29f * u - stroke * 0.5f;
+      return std::fabs(sdBox(x, y, a, a)) - stroke * 0.5f;
+    }
+    case BulletType::Diamond:
+      return sdPolygon(x, y, diamondPts(0.36f * u));
+    case BulletType::HollowDiamond: {
+      const float r = 0.4f * u - stroke * 0.5f * 1.41421356f;
+      return std::fabs(sdPolygon(x, y, diamondPts(r))) - stroke * 0.5f;
+    }
+    case BulletType::Triangle:
+      return sdPolygon(x, y, {{-0.24f * u, -0.3f * u}, {0.3f * u, 0.0f}, {-0.24f * u, 0.3f * u}});
+    case BulletType::Star: {
+      std::vector<Pt> v;
+      for (int k = 0; k < 10; ++k) {
+        const float a = -1.5707963f + float(k) * 0.62831853f;
+        const float r = (k % 2 ? 0.17f : 0.42f) * u;
+        v.push_back({r * std::cos(a), r * std::sin(a) + 0.03f * u});
+      }
+      return sdPolygon(x, y, v);
+    }
+    case BulletType::Check:
+      return sdPolyline(x, y, {{-0.32f * u, 0.02f * u}, {-0.08f * u, 0.27f * u}, {0.36f * u, -0.3f * u}}) -
+             0.075f * u;
+    case BulletType::Arrow: {
+      const float shaft = sdSegment(x, y, {-0.42f * u, 0.0f}, {0.1f * u, 0.0f}) - 0.06f * u;
+      const float head = sdPolygon(x, y, {{0.02f * u, -0.25f * u}, {0.42f * u, 0.0f}, {0.02f * u, 0.25f * u}});
+      return std::min(shaft, head);
+    }
+    case BulletType::Chevron:
+      return sdPolyline(x, y, {{-0.12f * u, -0.27f * u}, {0.15f * u, 0.0f}, {-0.12f * u, 0.27f * u}}) - 0.07f * u;
+    case BulletType::Dash:
+      return sdBox(x, y, 0.36f * u, 0.065f * u);
+    default:
+      return 1e30f;
+  }
+}
+
+// A shape as a mark, anchored at its centre.
+Mark shapeMark(BulletType t, float u, float outlinePx) {
+  Mark m;
+  const int half = int(std::ceil(0.6f * u + std::max(0.0f, outlinePx))) + 2;
+  m.x = m.y = -half;
+  m.w = m.h = 2 * half;
+  const size_t n = size_t(m.w) * m.h;
+  m.fill.assign(n, 0.0f);
+  const bool out = outlinePx >= 0.25f;
+  if (out) m.outline.assign(n, 0.0f);
+  for (int j = 0; j < m.h; ++j)
+    for (int i = 0; i < m.w; ++i) {
+      const float d = shapeDistance(t, float(m.x + i) + 0.5f, float(m.y + j) + 0.5f, u);
+      m.fill[size_t(j) * m.w + i] = std::clamp(0.5f - d, 0.0f, 1.0f);
+      if (out) m.outline[size_t(j) * m.w + i] = std::clamp(outlinePx - d + 0.5f, 0.0f, 1.0f);
+    }
+  return m;
+}
+
+// ---- bullet pictures
+
+struct LoadedImage {
+  int w = 0, h = 0;
+  std::vector<float> rgba;  // straight (not premultiplied), 0..1, top-down
+};
+
+// A picture file, decoded once and kept until the file changes. Null if it
+// cannot be read.
+std::shared_ptr<const LoadedImage> loadImage(const std::string& path) {
+  if (path.empty()) return nullptr;
+  std::error_code ec;
+  const auto stamp = std::filesystem::last_write_time(std::filesystem::u8path(path), ec);
+  if (ec) return nullptr;
+  const std::string key = path + "#" + std::to_string(static_cast<long long>(stamp.time_since_epoch().count()));
+  static auto* cache = new std::map<std::string, std::shared_ptr<const LoadedImage>>();
+  static std::mutex m;
+  {
+    std::lock_guard<std::mutex> lock(m);
+    auto it = cache->find(key);
+    if (it != cache->end()) return it->second;
+  }
+  std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+  if (!in) return nullptr;
+  std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  int w = 0, h = 0, n = 0;
+  unsigned char* px = stbi_load_from_memory(bytes.data(), int(bytes.size()), &w, &h, &n, 4);
+  std::shared_ptr<LoadedImage> img;
+  if (px && w > 0 && h > 0) {
+    img = std::make_shared<LoadedImage>();
+    img->w = w;
+    img->h = h;
+    img->rgba.resize(size_t(w) * h * 4);
+    for (size_t k = 0; k < img->rgba.size(); ++k) img->rgba[k] = px[k] / 255.0f;
+  }
+  if (px) stbi_image_free(px);
+  std::lock_guard<std::mutex> lock(m);
+  if (cache->size() > 32) cache->clear();
+  (*cache)[key] = img;
+  return img;
+}
+
+// A picture as a mark heightPx tall, anchored at its centre. Its own colours,
+// or none (tint) to take the bullet's colour. The outline grows from its
+// alpha by a distance transform.
+Mark imageMark(const LoadedImage& img, float heightPx, float outlinePx, bool tint) {
+  Mark m;
+  const float sc = std::max(1.0f, heightPx) / float(img.h);
+  const int W = std::max(1, int(std::lround(img.w * sc))), H = std::max(1, int(std::lround(img.h * sc)));
+  const bool out = outlinePx >= 0.25f;
+  const int pad = out ? int(std::ceil(outlinePx)) + 1 : 0;
+  m.w = W + 2 * pad;
+  m.h = H + 2 * pad;
+  m.x = -(W / 2) - pad;
+  m.y = -(H / 2) - pad;
+  const size_t n = size_t(m.w) * m.h;
+  m.fill.assign(n, 0.0f);
+  if (!tint) m.rgb.assign(n * 3, 0.0f);
+  // Each output pixel averages a grid of bilinear samples across its footprint.
+  const int ss = std::clamp(int(std::ceil(1.0f / sc)), 1, 8);
+  auto at = [&](int x, int y, int c) {
+    x = std::clamp(x, 0, img.w - 1);
+    y = std::clamp(y, 0, img.h - 1);
+    return img.rgba[(size_t(y) * img.w + x) * 4 + c];
+  };
+  for (int j = 0; j < H; ++j)
+    for (int i = 0; i < W; ++i) {
+      float acc[4] = {0, 0, 0, 0};
+      for (int b = 0; b < ss; ++b)
+        for (int a = 0; a < ss; ++a) {
+          const float sx = (float(i) + (a + 0.5f) / ss) / sc - 0.5f, sy = (float(j) + (b + 0.5f) / ss) / sc - 0.5f;
+          const int x0 = int(std::floor(sx)), y0 = int(std::floor(sy));
+          const float fx = sx - x0, fy = sy - y0;
+          for (int c = 0; c < 4; ++c) {
+            // premultiply before filtering, so transparent pixels lend no colour
+            auto pm = [&](int x, int y) { return c == 3 ? at(x, y, 3) : at(x, y, c) * at(x, y, 3); };
+            const float v = (pm(x0, y0) * (1 - fx) + pm(x0 + 1, y0) * fx) * (1 - fy) +
+                            (pm(x0, y0 + 1) * (1 - fx) + pm(x0 + 1, y0 + 1) * fx) * fy;
+            acc[c] += v;
+          }
+        }
+      const float k = 1.0f / float(ss * ss);
+      const size_t p = size_t(j + pad) * m.w + (i + pad);
+      m.fill[p] = std::clamp(acc[3] * k, 0.0f, 1.0f);
+      if (!tint)
+        for (int c = 0; c < 3; ++c) m.rgb[p * 3 + c] = acc[c] * k;
+    }
+  if (out) {
+    // Chamfer distance (3-4) from the opaque half of the picture, two passes.
+    const float inf = 1e9f;
+    std::vector<float> d(n, inf);
+    for (size_t p = 0; p < n; ++p)
+      if (m.fill[p] >= 0.5f) d[p] = 0.0f;
+    auto relax = [&](int x, int y, int dx, int dy, float w) {
+      const int X = x + dx, Y = y + dy;
+      if (X < 0 || Y < 0 || X >= m.w || Y >= m.h) return;
+      float& t = d[size_t(y) * m.w + x];
+      t = std::min(t, d[size_t(Y) * m.w + X] + w);
+    };
+    for (int y = 0; y < m.h; ++y)
+      for (int x = 0; x < m.w; ++x) {
+        relax(x, y, -1, 0, 1.0f);
+        relax(x, y, 0, -1, 1.0f);
+        relax(x, y, -1, -1, 1.41421356f);
+        relax(x, y, 1, -1, 1.41421356f);
+      }
+    for (int y = m.h - 1; y >= 0; --y)
+      for (int x = m.w - 1; x >= 0; --x) {
+        relax(x, y, 1, 0, 1.0f);
+        relax(x, y, 0, 1, 1.0f);
+        relax(x, y, 1, 1, 1.41421356f);
+        relax(x, y, -1, 1, 1.41421356f);
+      }
+    m.outline.assign(n, 0.0f);
+    for (size_t p = 0; p < n; ++p)
+      m.outline[p] = std::max(m.fill[p], std::clamp(outlinePx - d[p] + 0.5f, 0.0f, 1.0f));
+  }
+  return m;
+}
+
+std::string romanNumeral(int n) {
+  if (n <= 0 || n >= 4000) return std::to_string(n);
+  static const int v[] = {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1};
+  static const char* s[] = {"m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"};
+  std::string out;
+  for (int k = 0; k < 13; ++k)
+    while (n >= v[k]) {
+      out += s[k];
+      n -= v[k];
+    }
+  return out;
+}
+
+// 1 a, 26 z, 27 aa: the way lists run on past z.
+std::string letterNumeral(int n) {
+  if (n <= 0) return std::to_string(n);
+  std::string out;
+  while (n > 0) {
+    --n;
+    out.insert(out.begin(), char('a' + n % 26));
+    n /= 26;
+  }
+  return out;
+}
+
+std::string upper(std::string s) {
+  for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
+  return s;
+}
+
+}  // namespace
+
+const char* bulletTypeName(BulletType t) {
+  switch (t) {
+    case BulletType::Disc: return "Dot";
+    case BulletType::Circle: return "Circle";
+    case BulletType::Square: return "Square";
+    case BulletType::HollowSquare: return "Hollow Square";
+    case BulletType::Diamond: return "Diamond";
+    case BulletType::HollowDiamond: return "Hollow Diamond";
+    case BulletType::Triangle: return "Triangle";
+    case BulletType::Star: return "Star";
+    case BulletType::Check: return "Check";
+    case BulletType::Arrow: return "Arrow";
+    case BulletType::Chevron: return "Chevron";
+    case BulletType::Dash: return "Dash";
+    case BulletType::NumberDot: return "1.";
+    case BulletType::NumberParen: return "1)";
+    case BulletType::NumberRound: return "(1)";
+    case BulletType::NumberSquare: return "[1]";
+    case BulletType::LowerDot: return "a.";
+    case BulletType::LowerParen: return "a)";
+    case BulletType::UpperDot: return "A.";
+    case BulletType::RomanLower: return "i.";
+    case BulletType::RomanUpper: return "I.";
+    case BulletType::CustomText: return "Custom Text";
+    case BulletType::Image: return "Image";
+  }
+  return "Dot";
+}
+
+bool bulletIsText(BulletType t) { return t >= BulletType::NumberDot && t <= BulletType::CustomText; }
+
+std::string bulletLabel(BulletType t, const std::string& custom, int n) {
+  const std::string num = std::to_string(n);
+  switch (t) {
+    case BulletType::NumberDot: return num + ".";
+    case BulletType::NumberParen: return num + ")";
+    case BulletType::NumberRound: return "(" + num + ")";
+    case BulletType::NumberSquare: return "[" + num + "]";
+    case BulletType::LowerDot: return letterNumeral(n) + ".";
+    case BulletType::LowerParen: return letterNumeral(n) + ")";
+    case BulletType::UpperDot: return upper(letterNumeral(n)) + ".";
+    case BulletType::RomanLower: return romanNumeral(n) + ".";
+    case BulletType::RomanUpper: return upper(romanNumeral(n)) + ".";
+    case BulletType::CustomText: {
+      std::string out;
+      for (char c : custom) {
+        if (c == '#') out += num;
+        else out += c;
+      }
+      return out;
+    }
+    default: return std::string();
+  }
+}
+
 // =========================================================== public: drawing
 
 uint64_t textRasterKey(const TextSettings& s, int width, int height) {
   uint64_t key = s.hash();
+  if (s.bullets && s.bulletType == BulletType::Image) {
+    // The picture, not just its name: a file saved again draws again.
+    fnvs(key, s.bulletImage);
+    std::error_code ec;
+    const auto stamp = std::filesystem::last_write_time(std::filesystem::u8path(s.bulletImage), ec);
+    if (!ec) fnvv(key, static_cast<long long>(stamp.time_since_epoch().count()));
+  }
   fnvv(key, width);
   fnvv(key, height);
   return key;
@@ -937,64 +1344,177 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
     it.advance = float(adv) * it.scale + it.tracking * it.emPx;
   }
 
+  // ------------------------------------------------------------ paragraphs
+  //
+  // What the line breaks separate. Each is wrapped on its own, takes one
+  // bullet, and is one line to the animation however many it wraps onto.
+  std::vector<std::vector<int>> paras(1);
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (items[i].lineBreak)
+      paras.emplace_back();
+    else
+      paras.back().push_back(int(i));
+  }
+  const size_t nPara = paras.size();
+  auto firstInk = [&](size_t p) -> int {  // the paragraph's first visible character, or -1
+    for (int idx : paras[p])
+      if (!items[size_t(idx)].space) return idx;
+    return -1;
+  };
+
+  // --------------------------------------------------------------- bullets
+  //
+  // Built before the lines are broken: the widest bullet decides how far in
+  // the text starts, and so how much room it has to wrap in.
+  struct Bullet {
+    std::vector<Mark> marks;  // relative to the anchor
+    bool text = false;        // anchored on the baseline at the pen; else at its centre
+    RectI ink;                // relative to the anchor
+    float emPx = 0.0f;
+  };
+  std::vector<int> bulletOf(nPara, -1);
+  std::vector<Bullet> bullets;
+  float maxBulletW = 0.0f;
+  const float bulletEm = baseEm * std::max(0.01f, s.bulletSize);
+  const float baseScale = baseFont ? stbtt_ScaleForMappingEmToPixels(&baseFont->info, baseEm) : 0.0f;
+  if (s.bullets && baseFont) {
+    const float outlinePx = s.outline ? std::max(0.0f, s.outlineWidth) * bulletEm : 0.0f;
+    const float xh = float(baseFont->xHeight) * baseScale;
+    const float capH = float(baseFont->capHeight) * baseScale;
+    std::shared_ptr<const LoadedImage> image;
+    if (s.bulletType == BulletType::Image) image = loadImage(s.bulletImage);
+    auto makeBullet = [&](int number) {
+      Bullet b;
+      b.emPx = bulletEm;
+      BulletType t = s.bulletType;
+      std::string label = bulletLabel(t, s.bulletCustom, number);
+      if (bulletIsText(t) && label.empty()) t = BulletType::Disc;  // custom text left empty
+      if (t == BulletType::Image && !image) t = BulletType::Disc;  // no picture to show
+      if (t == BulletType::Image) {
+        b.marks.push_back(imageMark(*image, capH * std::max(0.01f, s.bulletSize), outlinePx, s.bulletOwnColor));
+      } else if (bulletIsText(t)) {
+        b.text = true;
+        float pen = 0.0f;
+        int prevGlyph = 0;
+        const LoadedFont* prevFont = nullptr;
+        for (uint32_t cp : decodeUtf8(label)) {
+          std::shared_ptr<const LoadedFont> f = baseFont;
+          int g = stbtt_FindGlyphIndex(&f->info, int(cp));
+          if (g == 0 && !isSpaceCodepoint(cp))
+            for (const std::string& fb : fallbackFamilies()) {
+              auto ff = memoFont(fb, "");
+              if (!ff) continue;
+              const int gg = stbtt_FindGlyphIndex(&ff->info, int(cp));
+              if (gg != 0) {
+                f = ff;
+                g = gg;
+                break;
+              }
+            }
+          const float sc = stbtt_ScaleForMappingEmToPixels(&f->info, bulletEm);
+          if (prevFont == f.get() && prevGlyph && g)
+            pen += float(stbtt_GetGlyphKernAdvance(&f->info, prevGlyph, g)) * sc;
+          if (!isSpaceCodepoint(cp)) {
+            Mark m = glyphMark(*f, g, sc, outlinePx);
+            m.x += int(std::lround(pen));
+            if (!m.empty()) b.marks.push_back(std::move(m));
+          }
+          int adv = 0, lsb = 0;
+          stbtt_GetGlyphHMetrics(&f->info, g, &adv, &lsb);
+          pen += float(adv) * sc + s.tracking * bulletEm;
+          prevFont = f.get();
+          prevGlyph = g;
+        }
+      } else {
+        b.marks.push_back(shapeMark(t, xh * std::max(0.01f, s.bulletSize), outlinePx));
+      }
+      for (const Mark& m : b.marks) b.ink.unionWith(markInk(m));
+      return b;
+    };
+    int firstPara = -1;
+    for (size_t p = 0; p < nPara && firstPara < 0; ++p)
+      if (firstInk(p) >= 0) firstPara = int(p);
+    int number = s.bulletStart;
+    for (size_t p = 0; p < nPara; ++p) {
+      if (firstInk(p) < 0) continue;                         // an empty line
+      if (s.bulletSkipFirst && int(p) == firstPara) continue;  // the heading
+      Bullet b = makeBullet(number++);
+      if (b.ink.empty()) continue;
+      maxBulletW = std::max(maxBulletW, float(b.ink.width()));
+      bulletOf[p] = int(bullets.size());
+      bullets.push_back(std::move(b));
+    }
+  }
+  const float indentPx = s.bulletIndent * baseEm;
+  const float gapPx = s.bulletGap * baseEm;
+  // Where a paragraph's text starts. Left-justified, every line of a bulleted
+  // paragraph starts at the same place past the widest bullet (a hanging
+  // indent; numbers line up on their right). Centred or right, the bullet
+  // sits just before its first line, which carries it as it is justified.
+  auto textLead = [&](size_t p, bool firstRow) -> float {
+    if (bulletOf[p] < 0) return 0.0f;
+    if (s.justify == HAlign::Left) return indentPx + maxBulletW + gapPx;
+    if (!firstRow) return 0.0f;
+    return indentPx + float(bullets[size_t(bulletOf[p])].ink.width()) + gapPx;
+  };
+
   // ------------------------------------------------------------ break lines
   std::vector<std::vector<int>> lines;
-  {
-    std::vector<int> hard;
-    auto flushHard = [&]() {
-      const float wrapPx = s.wrapWidth > 0.0f ? s.wrapWidth * W : 0.0f;
-      if (wrapPx <= 0.0f) {
-        lines.push_back(hard);
-        return;
-      }
-      std::vector<int> cur;
-      float w = 0.0f;
-      int lastSpace = -1;
-      bool inkBeforeSpace = false;
-      for (int idx : hard) {
-        const Item& it = items[size_t(idx)];
-        if (it.space) {
-          if (!cur.empty()) inkBeforeSpace = true;
-          cur.push_back(idx);
-          w += it.advance;
-          lastSpace = int(cur.size()) - 1;
-          continue;
-        }
-        if (w + it.advance > wrapPx && lastSpace >= 0 && inkBeforeSpace) {
-          std::vector<int> head(cur.begin(), cur.begin() + lastSpace);
-          std::vector<int> tail(cur.begin() + lastSpace + 1, cur.end());
-          lines.push_back(head);
-          cur = tail;
-          w = 0.0f;
-          for (int t : cur) w += items[size_t(t)].advance;
-          lastSpace = -1;
-          inkBeforeSpace = false;
-        }
+  std::vector<int> linePara;
+  const float wrapPx = s.wrapWidth > 0.0f ? s.wrapWidth * W : 0.0f;
+  for (size_t p = 0; p < nPara; ++p) {
+    const std::vector<int>& hard = paras[p];
+    const float avail = wrapPx > 0.0f ? std::max(wrapPx * 0.1f, wrapPx - textLead(p, true)) : 0.0f;
+    if (avail <= 0.0f) {
+      lines.push_back(hard);
+      linePara.push_back(int(p));
+      continue;
+    }
+    std::vector<int> cur;
+    float w = 0.0f;
+    int lastSpace = -1;
+    bool inkBeforeSpace = false;
+    for (int idx : hard) {
+      const Item& it = items[size_t(idx)];
+      if (it.space) {
+        if (!cur.empty()) inkBeforeSpace = true;
         cur.push_back(idx);
         w += it.advance;
+        lastSpace = int(cur.size()) - 1;
+        continue;
       }
-      lines.push_back(cur);
-    };
-    for (size_t i = 0; i < items.size(); ++i) {
-      if (items[i].lineBreak) {
-        flushHard();
-        hard.clear();
-      } else {
-        hard.push_back(int(i));
+      if (w + it.advance > avail && lastSpace >= 0 && inkBeforeSpace) {
+        std::vector<int> head(cur.begin(), cur.begin() + lastSpace);
+        std::vector<int> tail(cur.begin() + lastSpace + 1, cur.end());
+        lines.push_back(head);
+        linePara.push_back(int(p));
+        cur = tail;
+        w = 0.0f;
+        for (int t : cur) w += items[size_t(t)].advance;
+        lastSpace = -1;
+        inkBeforeSpace = false;
       }
+      cur.push_back(idx);
+      w += it.advance;
     }
-    flushHard();
+    lines.push_back(cur);
+    linePara.push_back(int(p));
   }
 
   // ------------------------------------------------- measure and place lines
   struct LineInfo {
     float width = 0.0f, asc = 0.0f, desc = 0.0f, gap = 0.0f, baseline = 0.0f;
+    float lead = 0.0f;    // where the text starts, past any bullet
     bool ink = false;
+    bool firstRow = false;  // the first line of its paragraph
+    int firstChar = -1;     // its first visible item
   };
   std::vector<LineInfo> li(lines.size());
   for (size_t l = 0; l < lines.size(); ++l) {
     float x = 0.0f, inkEnd = 0.0f;
     const Item* prev = nullptr;
+    li[l].firstRow = l == 0 || linePara[l - 1] != linePara[l];
+    li[l].lead = textLead(size_t(linePara[l]), li[l].firstRow);
     for (int idx : lines[l]) {
       Item& it = items[size_t(idx)];
       if (prev && prev->font && it.font && prev->font == it.font && prev->emPx == it.emPx &&
@@ -1005,6 +1525,7 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
       if (!it.space) {
         inkEnd = x - it.tracking * it.emPx;  // trailing tracking is not part of the line
         li[l].ink = true;
+        if (li[l].firstChar < 0) li[l].firstChar = idx;
       }
       if (it.font) {
         li[l].asc = std::max(li[l].asc, float(it.font->ascent) * it.scale);
@@ -1015,10 +1536,9 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
     }
     li[l].width = inkEnd;
     if (li[l].asc == 0.0f && baseFont) {  // an empty line still takes its height
-      const float sc = stbtt_ScaleForMappingEmToPixels(&baseFont->info, baseEm);
-      li[l].asc = float(baseFont->ascent) * sc;
-      li[l].desc = -float(baseFont->descent) * sc;
-      li[l].gap = float(baseFont->lineGap) * sc;
+      li[l].asc = float(baseFont->ascent) * baseScale;
+      li[l].desc = -float(baseFont->descent) * baseScale;
+      li[l].gap = float(baseFont->lineGap) * baseScale;
     }
   }
   float y = 0.0f;
@@ -1031,12 +1551,20 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
   }
   const float blockH = li.empty() ? 0.0f : li.back().baseline + li.back().desc;
   float blockW = 0.0f;
-  for (const LineInfo& l : li) blockW = std::max(blockW, l.width);
+  for (const LineInfo& l : li) blockW = std::max(blockW, l.lead + l.width);
 
   const float cx = s.centerX * W;
   const float cy = (1.0f - s.centerY) * H;
   const float bx = s.anchorH == HAlign::Left ? cx : s.anchorH == HAlign::Right ? cx - blockW : cx - blockW * 0.5f;
   const float by = s.anchorV == VAnchor::Top ? cy : s.anchorV == VAnchor::Bottom ? cy - blockH : cy - blockH * 0.5f;
+  // Where line l starts: its justification, bullet and text together.
+  auto rowX = [&](size_t l) {
+    const float full = li[l].lead + li[l].width;
+    const float off = s.justify == HAlign::Left ? 0.0f
+                      : s.justify == HAlign::Right ? blockW - full
+                                                   : (blockW - full) * 0.5f;
+    return bx + off;
+  };
 
   // ------------------------------------------------------- the laid-out chars
   int visible = 0, word = -1;
@@ -1045,6 +1573,7 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
   for (size_t l = 0; l < lines.size(); ++l)
     for (int idx : lines[l]) charLine[size_t(idx)] = int(l);
   // Reading order is text order; lines only change where each code point sits.
+  int paraNow = 0;
   for (size_t i = 0; i < items.size(); ++i) {
     const Item& it = items[i];
     LaidChar c;
@@ -1054,6 +1583,8 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
     c.color = it.color;
     c.advance = it.advance;
     const int l = charLine[i];
+    c.para = paraNow;
+    if (it.lineBreak) ++paraNow;
     if (it.space || l < 0) {
       inWord = false;
       c.line = l < 0 ? 0 : l;
@@ -1062,13 +1593,10 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
     }
     if (!inWord || (!r.chars.empty() && r.chars.back().line != l)) ++word;
     inWord = true;
-    const float off = s.justify == HAlign::Left ? 0.0f
-                      : s.justify == HAlign::Right ? blockW - li[size_t(l)].width
-                                                   : (blockW - li[size_t(l)].width) * 0.5f;
     c.line = l;
     c.word = word;
     c.visibleIndex = visible++;
-    c.x = bx + off + it.x;
+    c.x = rowX(size_t(l)) + li[size_t(l)].lead + it.x;
     c.baseline = by + li[size_t(l)].baseline - it.baseline * it.emPx;
     r.chars.push_back(c);
   }
@@ -1087,6 +1615,68 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
       r.letterHeight = baseEm;
     }
   }
+
+  // ----------------------------------------------------- where bullets sit
+  //
+  // Before the first line of its paragraph, past the indent; when
+  // left-justified, right-aligned in a column as wide as the widest bullet.
+  // Up and down: a number or text sits on the line's baseline; a shape or
+  // picture is centred on the letters -- the middle of the x-height, or of the
+  // capitals when the line has no lowercase letters.
+  struct PlacedBullet {
+    int bullet = -1;
+    int ox = 0, oy = 0;  // anchor, frame pixels
+    int owner = -1;      // the character it belongs to (an index into r.chars)
+    size_t row = 0;      // its paragraph's first line
+  };
+  std::vector<PlacedBullet> placed;
+  if (!bullets.empty()) {
+    // The middle of the letters on line l, measured down from its baseline.
+    auto letterMiddle = [&](size_t l) -> float {
+      bool lower = false;
+      const LoadedFont* f = nullptr;
+      float sc = 0.0f;
+      for (int idx : lines[l]) {
+        const Item& it = items[size_t(idx)];
+        if (it.space || !it.font) continue;
+        if (!f) {
+          f = it.font.get();
+          sc = it.scale;
+        }
+        if (it.cp < 0x10000 && std::iswlower(wint_t(it.cp))) lower = true;
+      }
+      if (!f) {
+        f = baseFont.get();
+        sc = baseScale;
+      }
+      return -0.5f * float(lower ? f->xHeight : f->capHeight) * sc;
+    };
+    for (size_t l = 0; l < lines.size(); ++l) {
+      const size_t p = size_t(linePara[l]);
+      if (!li[l].firstRow || bulletOf[p] < 0) continue;
+      const Bullet& b = bullets[size_t(bulletOf[p])];
+      const float colW = s.justify == HAlign::Left ? maxBulletW : float(b.ink.width());
+      const float left = rowX(l) + indentPx + (colW - float(b.ink.width())) + s.bulletOffsetX * baseEm;
+      const float base = by + li[l].baseline;
+      float ay = b.text ? base : base + letterMiddle(l) - 0.5f * float(b.ink.y1 + b.ink.y2);
+      ay -= s.bulletOffsetY * baseEm;
+      PlacedBullet pb;
+      pb.bullet = bulletOf[p];
+      pb.ox = int(std::lround(left - float(b.ink.x1)));
+      pb.oy = int(std::lround(ay));
+      pb.owner = firstInk(p);
+      pb.row = l;
+      placed.push_back(pb);
+    }
+  }
+  auto bulletBox = [&](const PlacedBullet& pb) {  // in the frame
+    RectI k = bullets[size_t(pb.bullet)].ink;
+    k.x1 += pb.ox;
+    k.x2 += pb.ox;
+    k.y1 += pb.oy;
+    k.y2 += pb.oy;
+    return k;
+  };
 
   // ------------------------------------------------------------- background
   if (s.background && s.backgroundColor.a > 0.0f) {
@@ -1113,10 +1703,11 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
     float ux1 = 1e30f, uy1 = 1e30f, ux2 = -1e30f, uy2 = -1e30f;
     for (size_t l = 0; l < li.size(); ++l) {
       if (!li[l].ink) continue;
-      const float off = s.justify == HAlign::Left ? 0.0f
-                        : s.justify == HAlign::Right ? blockW - li[l].width
-                                                     : (blockW - li[l].width) * 0.5f;
-      const float x1 = bx + off, x2 = x1 + li[l].width;
+      const float tx = rowX(l) + li[l].lead;
+      float x1 = tx;
+      const float x2 = tx + li[l].width;
+      for (const PlacedBullet& pb : placed)  // a bulleted line's box takes in its bullet
+        if (pb.row == l) x1 = std::min(x1, float(bulletBox(pb).x1));
       const float y1 = by + li[l].baseline - li[l].asc, y2 = by + li[l].baseline + li[l].desc;
       if (s.backgroundPerLine) {
         box(x1, y1, x2, y2);
@@ -1127,6 +1718,14 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
         uy2 = std::max(uy2, y2);
       }
     }
+    if (!s.backgroundPerLine)
+      for (const PlacedBullet& pb : placed) {
+        const RectI k = bulletBox(pb);
+        ux1 = std::min(ux1, float(k.x1));
+        uy1 = std::min(uy1, float(k.y1));
+        ux2 = std::max(ux2, float(k.x2));
+        uy2 = std::max(uy2, float(k.y2));
+      }
     if (!s.backgroundPerLine && ux2 > ux1) box(ux1, uy1, ux2, uy2);
     r.under.assign(npx * 4, 0.0f);
     const TextColor& bc = s.backgroundColor;
@@ -1158,112 +1757,100 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
     }
   };
 
-  for (LaidChar& c : r.chars) {
-    if (c.visibleIndex < 0) continue;
-    const Item& it = items[size_t(c.textIndex)];
-    if (!it.font) continue;
-    const int ox = int(std::lround(c.x)), oy = int(std::lround(c.baseline));
-    const int label = c.visibleIndex + 1;
+  // One mark at (ox, oy): its fill in `color` (or its own colours), its
+  // outline and its shadow. Returns the pixels it touched.
+  auto put = [&](const Mark& m, int ox, int oy, const TextColor& color, float emPx, int label) {
     RectI ink;
-
-    // Fill.
-    const std::shared_ptr<const GlyphBitmap> fill = glyphBitmap(*it.font, it.glyph, it.scale, 0);
-    const float fa = c.color.a;
-    for (int j = 0; j < fill->h; ++j) {
-      const int py = oy + fill->y + j;
+    if (m.empty()) return ink;
+    for (int j = 0; j < m.h; ++j) {
+      const int py = oy + m.y + j;
       if (py < 0 || py >= r.height) continue;
-      for (int i = 0; i < fill->w; ++i) {
-        const int px = ox + fill->x + i;
+      for (int i = 0; i < m.w; ++i) {
+        const int px = ox + m.x + i;
         if (px < 0 || px >= r.width) continue;
-        const float cov = fill->pixels[size_t(j) * fill->w + i] / 255.0f;
-        if (cov <= 0.0f) continue;
+        const size_t k = size_t(j) * m.w + i;
         const size_t p = size_t(py) * r.width + px;
-        const float a = cov * fa;
-        float* d = &fillRGBA[p * 4];
-        const float ia = 1.0f - a;
-        d[0] = c.color.r * a + d[0] * ia;
-        d[1] = c.color.g * a + d[1] * ia;
-        d[2] = c.color.b * a + d[2] * ia;
-        d[3] = a + d[3] * ia;
-        claim(p, a, label);
-        ink.unionWith(RectI{px, py, px + 1, py + 1});
-      }
-    }
-
-    // Outline, from a distance field, so it is round at every corner and as
-    // thick everywhere as it says.
-    std::shared_ptr<const GlyphBitmap> sdf;
-    const float outlinePx = s.outline ? std::max(0.0f, s.outlineWidth) * c.emPx : 0.0f;
-    int pad = 0;
-    if (s.outline && outlinePx >= 0.25f) {
-      pad = int(std::ceil(outlinePx)) + 2;
-      sdf = glyphBitmap(*it.font, it.glyph, it.scale, pad);
-    }
-    const float distScale = sdf ? 220.0f / float(pad) : 1.0f;
-    auto outlineAt = [&](int px, int py) -> float {  // 0..1 outline coverage at a pixel
-      if (!sdf) return 0.0f;
-      const int i = px - (ox + sdf->x), j = py - (oy + sdf->y);
-      if (i < 0 || j < 0 || i >= sdf->w || j >= sdf->h) return 0.0f;
-      const float v = float(sdf->pixels[size_t(j) * sdf->w + i]);
-      const float outside = (220.0f - v) / distScale;  // pixels outside the glyph edge
-      return std::clamp(outlinePx - outside + 0.5f, 0.0f, 1.0f);
-    };
-    if (sdf) {
-      for (int j = 0; j < sdf->h; ++j) {
-        const int py = oy + sdf->y + j;
-        if (py < 0 || py >= r.height) continue;
-        for (int i = 0; i < sdf->w; ++i) {
-          const int px = ox + sdf->x + i;
-          if (px < 0 || px >= r.width) continue;
-          const float a = outlineAt(px, py);
-          if (a <= 0.0f) continue;
-          const size_t p = size_t(py) * r.width + px;
-          outlineA[p] = a + outlineA[p] * (1.0f - a);
-          claim(p, a * s.outlineColor.a, label);
+        const float cov = m.fill[k];
+        if (cov > 0.0f) {
+          const float a = cov * color.a, ia = 1.0f - a;
+          float* d = &fillRGBA[p * 4];
+          if (m.rgb.empty()) {
+            d[0] = color.r * a + d[0] * ia;
+            d[1] = color.g * a + d[1] * ia;
+            d[2] = color.b * a + d[2] * ia;
+          } else {
+            d[0] = m.rgb[k * 3 + 0] * color.a + d[0] * ia;
+            d[1] = m.rgb[k * 3 + 1] * color.a + d[1] * ia;
+            d[2] = m.rgb[k * 3 + 2] * color.a + d[2] * ia;
+          }
+          d[3] = a + d[3] * ia;
+          claim(p, a, label);
           ink.unionWith(RectI{px, py, px + 1, py + 1});
         }
-      }
-    }
-
-    // Shadow: the character's fill and outline together, blurred and offset.
-    if (s.shadow && s.shadowColor.a > 0.0f) {
-      RectI src{ox + fill->x, oy + fill->y, ox + fill->x + fill->w, oy + fill->y + fill->h};
-      if (sdf) src.unionWith(RectI{ox + sdf->x, oy + sdf->y, ox + sdf->x + sdf->w, oy + sdf->y + sdf->h});
-      if (!src.empty()) {
-        const float soft = std::max(0.0f, s.shadowSoftness) * c.emPx;
-        const int margin = int(std::ceil(soft)) + 1;
-        const int tw = src.width() + 2 * margin, th = src.height() + 2 * margin;
-        std::vector<float> tile(size_t(tw) * size_t(th), 0.0f);
-        for (int j = 0; j < th; ++j)
-          for (int i = 0; i < tw; ++i) {
-            const int px = src.x1 - margin + i, py = src.y1 - margin + j;
-            float a = 0.0f;
-            const int fi = px - (ox + fill->x), fj = py - (oy + fill->y);
-            if (fi >= 0 && fj >= 0 && fi < fill->w && fj < fill->h)
-              a = fill->pixels[size_t(fj) * fill->w + fi] / 255.0f;
-            a = std::max(a, outlineAt(px, py));
-            tile[size_t(j) * tw + i] = a;
-          }
-        blurTile(tile, tw, th, soft);
-        const int dx = int(std::lround(s.shadowX * c.emPx));
-        const int dy = int(std::lround(-s.shadowY * c.emPx));
-        for (int j = 0; j < th; ++j) {
-          const int py = src.y1 - margin + j + dy;
-          if (py < 0 || py >= r.height) continue;
-          for (int i = 0; i < tw; ++i) {
-            const int px = src.x1 - margin + i + dx;
-            if (px < 0 || px >= r.width) continue;
-            const float a = tile[size_t(j) * tw + i];
-            if (a <= 0.0f) continue;
-            const size_t p = size_t(py) * r.width + px;
-            shadowA[p] = a + shadowA[p] * (1.0f - a);
-            claim(p, a * s.shadowColor.a, label);
+        if (!m.outline.empty() && !outlineA.empty()) {
+          const float a = m.outline[k];
+          if (a > 0.0f) {
+            outlineA[p] = a + outlineA[p] * (1.0f - a);
+            claim(p, a * s.outlineColor.a, label);
             ink.unionWith(RectI{px, py, px + 1, py + 1});
           }
         }
       }
     }
-    c.box = ink;
+    // Shadow: the fill and outline together, blurred and offset.
+    if (s.shadow && s.shadowColor.a > 0.0f) {
+      const float soft = std::max(0.0f, s.shadowSoftness) * emPx;
+      const int margin = int(std::ceil(soft)) + 1;
+      const int tw = m.w + 2 * margin, th = m.h + 2 * margin;
+      std::vector<float> tile(size_t(tw) * size_t(th), 0.0f);
+      for (int j = 0; j < m.h; ++j)
+        for (int i = 0; i < m.w; ++i) {
+          const size_t k = size_t(j) * m.w + i;
+          float a = m.fill[k];
+          if (!m.outline.empty() && !outlineA.empty()) a = std::max(a, m.outline[k]);
+          tile[size_t(j + margin) * tw + (i + margin)] = a;
+        }
+      blurTile(tile, tw, th, soft);
+      const int dx = int(std::lround(s.shadowX * emPx));
+      const int dy = int(std::lround(-s.shadowY * emPx));
+      for (int j = 0; j < th; ++j) {
+        const int py = oy + m.y - margin + j + dy;
+        if (py < 0 || py >= r.height) continue;
+        for (int i = 0; i < tw; ++i) {
+          const int px = ox + m.x - margin + i + dx;
+          if (px < 0 || px >= r.width) continue;
+          const float a = tile[size_t(j) * tw + i];
+          if (a <= 0.0f) continue;
+          const size_t p = size_t(py) * r.width + px;
+          shadowA[p] = a + shadowA[p] * (1.0f - a);
+          claim(p, a * s.shadowColor.a, label);
+          ink.unionWith(RectI{px, py, px + 1, py + 1});
+        }
+      }
+    }
+    return ink;
+  };
+
+  for (LaidChar& c : r.chars) {
+    if (c.visibleIndex < 0) continue;
+    const Item& it = items[size_t(c.textIndex)];
+    if (!it.font) continue;
+    const float outlinePx = s.outline ? std::max(0.0f, s.outlineWidth) * c.emPx : 0.0f;
+    const Mark m = glyphMark(*it.font, it.glyph, it.scale, outlinePx);
+    c.box = put(m, int(std::lround(c.x)), int(std::lround(c.baseline)), c.color, c.emPx, c.visibleIndex + 1);
+  }
+  // Each bullet belongs to its paragraph's first character: drawn with its
+  // number, it moves with whatever unit that character is in.
+  for (const PlacedBullet& pb : placed) {
+    if (pb.owner < 0) continue;
+    LaidChar& owner = r.chars[size_t(pb.owner)];
+    if (owner.visibleIndex < 0) continue;
+    const Bullet& b = bullets[size_t(pb.bullet)];
+    TextColor col = s.bulletOwnColor ? s.bulletColor : s.color;
+    // A picture keeps its own colours (only its opacity follows the text's)
+    // until Own Color tints it.
+    if (s.bulletType == BulletType::Image && !s.bulletOwnColor) col = TextColor{1.0f, 1.0f, 1.0f, s.color.a};
+    for (const Mark& m : b.marks) owner.box.unionWith(put(m, pb.ox, pb.oy, col, b.emPx, owner.visibleIndex + 1));
   }
 
   // Composite: fill over outline over shadow.
@@ -1322,15 +1909,17 @@ Segmentation segmentText(const TextRaster& raster, const DetectParams& params) {
   }
 
   // Lines that have something visible on them, numbered densely, top to bottom.
+  // A line is a paragraph -- what the line breaks separate -- so a line that
+  // wraps is still one line: one unit in Line mode, one step in Line Order.
   std::map<int, int> lineOf;
-  for (const LaidChar* c : vis) lineOf.emplace(c->line, 0);
+  for (const LaidChar* c : vis) lineOf.emplace(c->para, 0);
   {
     int n = 0;
     for (auto& kv : lineOf) kv.second = n++;
   }
   const size_t nLines = lineOf.size();
   std::vector<std::vector<int>> lineChars(nLines);  // visible indices, in order
-  for (size_t v = 0; v < vis.size(); ++v) lineChars[size_t(lineOf[vis[v]->line])].push_back(int(v));
+  for (size_t v = 0; v < vis.size(); ++v) lineChars[size_t(lineOf[vis[v]->para])].push_back(int(v));
 
   // Unit boundaries within each line, by mode; then the overrides, which are
   // the same edits to the same set detection makes.
@@ -1416,6 +2005,24 @@ Segmentation segmentText(const TextRaster& raster, const DetectParams& params) {
     }
   }
   seg.lineCount = int(nLines);
+  {
+    // The rows they are drawn on (a group of a wrapped line sits on its first
+    // character's row), for spacing.
+    std::map<int, int> rowOf;
+    for (const LaidChar* c : vis) rowOf.emplace(c->line, 0);
+    int n = 0;
+    for (auto& kv : rowOf) kv.second = n++;
+    int row = -1, idx = 0;
+    for (Group& g : seg.groups) {
+      g.row = rowOf[vis[size_t(g.glyphIndex)]->line];
+      if (g.row != row) {
+        row = g.row;
+        idx = 0;
+      }
+      g.indexInRow = idx++;
+    }
+    seg.rowCount = n;
+  }
 
   applyLinks(seg, params.linkGroups, nLines);
 

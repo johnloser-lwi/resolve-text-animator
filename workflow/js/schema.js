@@ -9,10 +9,11 @@
 //
 // Loaded both by the main process (require) and by the window (<script>).
 (function (root) {
-    // kind: num | bool | choice | color | point | text | font | styles
+    // kind: num | bool | choice | color | point | text | file | font | styles
     // showIf / enableIf: a function of the values (one layer's, or the first
     // selected layer's) deciding whether the control is shown / editable.
     const linked = (v) => !!v.linkOut;
+    const bullets = (v) => !!v.textBullets;
     const PAGES = [
         {
             id: 'text', label: 'Text', groups: [
@@ -33,6 +34,25 @@
                         { name: 'textAnchorV', kind: 'choice' },
                         { name: 'textJustify', kind: 'choice' },
                         { name: 'textWrap', kind: 'num' },
+                    ],
+                },
+                {
+                    // Bullet numbers here follow the plugin's Bullet menu
+                    // (rta::BulletType): 12-20 are numbering styles, 21 custom
+                    // text, 22 a picture.
+                    id: 'textBulletGroup', label: 'Bullets', params: [
+                        { name: 'textBullets', kind: 'bool' },
+                        { name: 'textBulletType', kind: 'choice', enableIf: bullets },
+                        { name: 'textBulletText', kind: 'text', lines: 1, showIf: (v) => v.textBulletType === 21, enableIf: bullets },
+                        { name: 'textBulletImage', kind: 'file', showIf: (v) => v.textBulletType === 22, enableIf: bullets },
+                        { name: 'textBulletStart', kind: 'num', showIf: (v) => v.textBulletType >= 12 && v.textBulletType <= 21, enableIf: bullets },
+                        { name: 'textBulletSize', kind: 'num', enableIf: bullets },
+                        { name: 'textBulletOwnColor', kind: 'bool', enableIf: bullets },
+                        { name: 'textBulletColor', kind: 'color', label: 'Color', enableIf: (v) => bullets(v) && !!v.textBulletOwnColor },
+                        { name: 'textBulletGap', kind: 'num', enableIf: bullets },
+                        { name: 'textBulletIndent', kind: 'num', enableIf: bullets },
+                        { name: 'textBulletOffset', kind: 'point', enableIf: bullets },
+                        { name: 'textBulletSkipFirst', kind: 'bool', enableIf: bullets },
                     ],
                 },
                 {

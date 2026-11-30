@@ -194,6 +194,12 @@ struct Group {
   std::vector<int> glyphIndices;
   int line = 0;        // 0-based, top to bottom
   int indexInLine = 0; // 0-based, left to right
+  // The row it is drawn on, where that differs from its line: titles the
+  // plugin sets itself count a wrapped paragraph as one line (for Line mode and
+  // Line Order) but draw it on several rows, and spacing moves rows. -1: the
+  // same as line and indexInLine.
+  int row = -1;
+  int indexInRow = -1;
   std::vector<int> labels;  // component labels belonging to this group
   // Which link this unit is part of, or -1. On a final group it is the link
   // the group IS; on a member (see Segmentation::linkMembers) it is the link
@@ -218,6 +224,7 @@ struct Segmentation {
   std::vector<int> labelToGroup;
   std::vector<Group> groups;
   int lineCount = 0;
+  int rowCount = 0;  // rows drawn, when groups carry them (Group::row); else 0
   // Italic slant actually used. Degrees for display; the tangent is what the
   // geometry needs, and deriving one from the other in two places invites them
   // to disagree. Shear at row y is (y - height/2) * slantTan.

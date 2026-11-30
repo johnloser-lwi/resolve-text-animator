@@ -92,6 +92,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .num input[type=number] { width: 64px; flex: none; }
 .pt { display: flex; gap: 6px; }
 .pt input { width: 50%; min-width: 0; }
+.file { display: flex; gap: 6px; }
+.file input { flex: 1; min-width: 0; }
+.file button { flex: none; }
 .col { display: flex; gap: 6px; align-items: center; }
 .col input[type=color] { width: 44px; height: 22px; padding: 0 2px; }
 .col input[type=number] { width: 46px; min-width: 0; }

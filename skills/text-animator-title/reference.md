@@ -36,6 +36,37 @@ refused by `SetInput` or reads back as None, the plugin changed: check there.
 | `textJustify` | choice | 1 | 0 Left, 1 Center, 2 Right | How lines line up with each other. |
 | `textWrap` | double | 0 | 0-1 | Wrap width as a fraction of frame width; 0 never wraps. |
 
+Lines are paragraphs: what `\n` separates. A line that wraps is still one
+line to the animation (one unit when Animate By is Line, one step in Line
+Order).
+
+### Bullets
+
+A bullet before every line (paragraph). Wrapped lines line up with the text,
+not the bullet. Each bullet is drawn with its line's first character, so it
+animates with that line, word or character, and character numbers do not
+change.
+
+| Name | Type | Default | Range / options | What it does |
+|---|---|---|---|---|
+| `textBullets` | bool | 0 | | Bullets on. |
+| `textBulletType` | choice | 0 | 0 Dot, 1 Circle, 2 Square, 3 Hollow Square, 4 Diamond, 5 Hollow Diamond, 6 Triangle, 7 Star, 8 Check, 9 Arrow, 10 Chevron, 11 Dash, 12 `1.`, 13 `1)`, 14 `(1)`, 15 `[1]`, 16 `a.`, 17 `a)`, 18 `A.`, 19 `i.`, 20 `I.`, 21 Custom Text, 22 Image | Shapes are drawn (the same in every font), sized from the x-height and centred on the letters; numbers and text sit on the baseline. |
+| `textBulletText` | string | "#." | | Custom Text: what each bullet says; `#` becomes the item's number ("Step #:"). |
+| `textBulletImage` | string | "" | a file path | Image: a picture (PNG with alpha is best), as tall as the capitals. A missing file draws a dot. |
+| `textBulletStart` | int | 1 | | The first item's number (letters and Roman numerals count the same way). |
+| `textBulletSize` | double | 1 | 0.05-10 | Multiplier. |
+| `textBulletOwnColor` | bool | 0 | | Off: the text's colour (a picture keeps its own). On: `textBulletColor` (a picture is tinted). |
+| `textBulletColor` | RGBA | 1 0.8 0.2 1 | | |
+| `textBulletGap` | double | 0.5 | -2 to 10 | Between bullet and text, of the font size. |
+| `textBulletIndent` | double | 0 | -10 to 20 | Before the bullets, of the font size. |
+| `textBulletOffset` | point | (0, 0) | | Nudge, of the font size, x across and **y up**. |
+| `textBulletSkipFirst` | bool | 0 | | No bullet on the first line (a heading); numbering starts on the next. |
+
+Left-justified, the text of every bulleted line starts at one place past the
+widest bullet (numbers line up on their right). Centred or right-justified,
+each bullet sits just before its line's first row. Outline, shadow and
+background apply to bullets too.
+
 Title-safe: keep text inside about 0.05-0.95 across and 0.05-0.95 up. A left
 lower third is Center (0.08, 0.15), anchors Left/Bottom, Justify Left.
 

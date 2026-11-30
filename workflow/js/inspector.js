@@ -153,7 +153,7 @@ const Inspector = {
     },
 
     control(parent, p) {
-        const kinds = { num: this.num, bool: this.bool, choice: this.choice, color: this.color, point: this.point, text: this.text, font: this.font, styles: this.styles, curve: this.curve };
+        const kinds = { num: this.num, bool: this.bool, choice: this.choice, color: this.color, point: this.point, text: this.text, file: this.file, font: this.font, styles: this.styles, curve: this.curve };
         const c = kinds[p.kind].call(this, parent, p);
         c.p = p;
         this.controls.push(c);
@@ -321,6 +321,36 @@ const Inspector = {
                 row.classList.toggle('mixed', mixed);
                 ta.placeholder = mixed ? 'Different on each layer: typing sets them all' : '';
                 ta.value = mixed ? '' : (v ?? '');
+            },
+        };
+    },
+
+    // A file's path: typed, or picked with Choose.
+    file(parent, p) {
+        const row = this.row(parent, p);
+        const w = document.createElement('div');
+        w.className = 'file';
+        const path = Object.assign(document.createElement('input'), { type: 'text', placeholder: 'No file', spellcheck: false });
+        const pick = Object.assign(document.createElement('button'), { textContent: 'Choose…' });
+        w.append(path, pick);
+        row.appendChild(w);
+        const set = (v) => App.edit({ [p.name]: v }, { label: row.firstChild.textContent });
+        path.addEventListener('change', () => set(path.value.trim()));
+        path.addEventListener('keydown', (e) => { if (e.key === 'Enter') path.blur(); });
+        pick.addEventListener('click', async () => {
+            try {
+                const f = await window.ta.pickFile({ title: row.firstChild.textContent, images: true });
+                if (f) set(f);
+            } catch (e) { App.status(e.message, true); }
+        });
+        return {
+            row,
+            busy: () => document.activeElement === path,
+            update: () => {
+                const { v, mixed } = this.value(p.name);
+                row.classList.toggle('mixed', mixed);
+                path.value = mixed ? '' : (v ?? '');
+                path.title = path.value;
             },
         };
     },

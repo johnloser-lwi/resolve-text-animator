@@ -4,7 +4,7 @@
 // it over IPC through preload.js. Every call into Resolve goes through one
 // queue: the bridge is not built for overlapping calls, and Fusion's Execute
 // in particular finishes after it returns.
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -103,6 +103,21 @@ ipcMain.handle('ta:onTop', (_e, on) => {
     mainWindow.setAlwaysOnTop(!!on, 'floating');
     if (process.platform === 'darwin') mainWindow.setVisibleOnAllWorkspaces(!!on, { visibleOnFullScreen: true });
     return { ok: true, value: mainWindow.isAlwaysOnTop() };
+});
+
+// A file for a control that takes a path (a bullet's picture). Not queued
+// behind Resolve: it only asks the user. Answers the path, or null.
+ipcMain.handle('ta:pickFile', async (_e, arg) => {
+    try {
+        const r = await dialog.showOpenDialog(mainWindow, {
+            title: (arg && arg.title) || 'Choose a file',
+            properties: ['openFile'],
+            filters: arg && arg.images ? [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'tga', 'bmp', 'gif', 'psd'] }] : [],
+        });
+        return { ok: true, value: r.canceled || !r.filePaths.length ? null : r.filePaths[0] };
+    } catch (e) {
+        return { ok: false, error: String(e && e.message || e) };
+    }
 });
 
 // The inspector's labels, ranges and options. Kept on disk too, so the panel

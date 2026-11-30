@@ -133,6 +133,38 @@ std::vector<int> selectionTextPositions(const std::string& text, const std::vect
 enum class HAlign { Left = 0, Center = 1, Right = 2 };
 enum class VAnchor { Top = 0, Middle = 1, Bottom = 2 };
 
+// What marks each item of a list, in the order the plugin's Bullet menu lists
+// them (saved projects store the position, so add new ones at the end only).
+//
+// The shapes are drawn, not taken from a font: the same dot in every font, as
+// crisp at any size, sized from the text's x-height and centred on its letters.
+// Numbers, letters and custom text are type, in the text's font, set on the
+// baseline. An image is a picture file, as tall as the text's capitals.
+enum class BulletType {
+  Disc = 0, Circle, Square, HollowSquare, Diamond, HollowDiamond, Triangle, Star,
+  Check, Arrow, Chevron, Dash,
+  NumberDot,     // 1.
+  NumberParen,   // 1)
+  NumberRound,   // (1)
+  NumberSquare,  // [1]
+  LowerDot,      // a.
+  LowerParen,    // a)
+  UpperDot,      // A.
+  RomanLower,    // i.
+  RomanUpper,    // I.
+  CustomText,    // bulletCustom, with # as the item's number
+  Image,         // bulletImage, a picture file
+};
+constexpr int kBulletTypeCount = int(BulletType::Image) + 1;
+// The menu's names, one per BulletType.
+const char* bulletTypeName(BulletType t);
+// True for the types whose mark is type, numbered or not.
+bool bulletIsText(BulletType t);
+// The mark for item number n (counting from the first item's number), as
+// text; empty for shapes and images.
+std::string bulletLabel(BulletType t, const std::string& custom, int n);
+
+
 struct TextSettings {
   std::string text;
   std::string family, style;
@@ -162,6 +194,24 @@ struct TextSettings {
   float backgroundRadius = 0.1f;    // em
   bool backgroundPerLine = true;    // one box per line, or one round the block
 
+  // A bullet before every line of the text (every paragraph: what a line
+  // break starts, however many lines it wraps onto). Wrapped lines line up
+  // with the text, not the bullet. A bullet is drawn with its item's first
+  // character and belongs to it, so it animates with its line, word or
+  // character, and character numbers do not change.
+  bool bullets = false;
+  BulletType bulletType = BulletType::Disc;
+  std::string bulletCustom;          // CustomText: any text; # becomes the number
+  std::string bulletImage;           // Image: a picture file's path
+  int bulletStart = 1;               // the first item's number
+  float bulletSize = 1.0f;           // multiplier
+  bool bulletOwnColor = false;       // else the text's colour; an image keeps its own unless this tints it
+  TextColor bulletColor;
+  float bulletIndent = 0.0f;         // em, before the bullet
+  float bulletGap = 0.5f;            // em, between the bullet and the text
+  float bulletOffsetX = 0.0f, bulletOffsetY = 0.0f;  // em, y UP
+  bool bulletSkipFirst = false;      // the first line is a heading: no bullet
+
   std::vector<CharStyle> styles;  // per code point; shorter means unstyled
 
   // Everything above, for cache keys.
@@ -176,6 +226,7 @@ struct LaidChar {
   int visibleIndex = -1; // character number, or -1 for spaces and breaks
   uint32_t cp = 0;
   int line = 0;          // layout line, top to bottom, counting empty ones
+  int para = 0;          // paragraph (what line breaks separate), wrapped lines included
   int word = -1;         // word number across the text, -1 for spaces
   float x = 0.0f;        // pen position, image pixels, top-down
   float baseline = 0.0f;

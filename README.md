@@ -173,7 +173,7 @@ on-screen controls on the Edit page.
 
 | Tab | Groups and controls |
 |---|---|
-| **Text** | **Text**: Use This Text, Input (Replace / Text Over Input), Text, Font, Style, Size, Color, Tracking, Line Spacing · **Layout**: Center, Horizontal and Vertical Anchor, Justify, Wrap Width · **Outline**: on/off, colour, thickness · **Shadow**: on/off, colour, offset, softness · **Background**: on/off, colour, padding, corner radius, a box per line or one round all · **Character Styling**: Selected Characters, Select All / None, and the selection's Font, Style, Size, Color, Tracking and Baseline Shift; Clear Selected / All Styling. Off, only the switch shows |
+| **Text** | **Text**: Use This Text, Input (Replace / Text Over Input), Text, Font, Style, Size, Color, Tracking, Line Spacing · **Layout**: Center, Horizontal and Vertical Anchor, Justify, Wrap Width · **Bullets**: on/off, Bullet (12 shapes, 9 numbering styles, Custom Text, Image), Custom Text, Image, Start Number, Size, Own Color and Color, Gap, Indent, Offset, Skip First Line · **Outline**: on/off, colour, thickness · **Shadow**: on/off, colour, offset, softness · **Background**: on/off, colour, padding, corner radius, a box per line or one round all · **Character Styling**: Selected Characters, Select All / None, and the selection's Font, Style, Size, Color, Tracking and Baseline Shift; Clear Selected / All Styling. Off, only the switch shows |
 | **In** | **Setup**: In Animation, Animate By (Character / Word / Line / Object), Animation (Fade, Slide + Fade), Fade (off: each unit pops on fully opaque, still moving as set) · **Timing**: Set Start to Playhead, Start / Duration / Stagger (**frames**, from the clip's first frame; fractional stagger allowed), Stagger by Length · **Motion**: Distance Units (% of Frame Height, % of Text Height, Pixels), Slide Distance / Angle (90° rises from below), Start Scale / Rotation / Blur · **Easing**: Easing (Linear, Smoothstep, Cubic Out, Back Out, Custom, Spring), Bounce (Spring only), Show Curve Editor, Curve X1–Y2 |
 | **Out** | **Setup**: Out Animation, Link to In, Mirror, Out Animate By, Out Animation Type, Out Fade · **Timing**: Set End to Playhead, End Offset (frames before the clip end at which it finishes), Clip Length Override, Out Duration / Stagger · **Motion**: Out Slide Distance / Angle, Out End Scale / Rotation / Blur, Out Easing, Out Bounce. All but the first three apply only with Link to In off |
 | **Order** | **Order**: Order (Forward, Reverse, Center Out, Random, Manual), Line Order, Random Seed, Manual Order · **Links**: Link Elements · **Sequence**: Sequence · **Reveal Range**: Start At / End At Element, One Element Per Clip, Isolate · **Out Order**: the exit's own Order, Line Order and Random Seed |
@@ -220,9 +220,38 @@ between the characters are styled too; between separate picks they are not. Styl
 characters when the text is edited: typing inside a styled run continues its
 style, typing elsewhere does not.
 
+**Lines** are what the line breaks separate. A line that wraps onto several
+rows is still one line: one unit when Animate By is Line, one step in Line
+Order. (Tracking and Line Spacing offsets on the Spacing tab still move the
+rows you see.)
+
+**Bullets** put a mark before every line. Wrapped rows line up with the text,
+not the bullet: left-justified, every bulleted line's text starts at the same
+place past the widest bullet, so numbers line up on their right; centred or
+right-justified, the bullet sits just before its line's first row. The marks:
+
+- **Shapes** -- Dot, Circle, Square, Hollow Square, Diamond, Hollow Diamond,
+  Triangle, Star, Check, Arrow, Chevron, Dash. They are drawn, not taken from
+  the font, so they look the same in every font. They are sized from the text's
+  x-height and centred on its letters (on the capitals when a line has no
+  lowercase).
+- **Numbering** -- `1.` `1)` `(1)` `[1]` `a.` `a)` `A.` `i.` `I.`, from **Start
+  Number**, in the text's font, on the baseline.
+- **Custom Text** -- any text; `#` becomes the item's number (`Step #:`).
+- **Image** -- a picture file (PNG with transparency is best), as tall as the
+  capitals. It keeps its own colours unless **Own Color** tints it.
+
+**Size**, **Own Color** (a colour of its own, separate from the text), **Gap**
+(bullet to text), **Indent** (before the bullets), **Offset** and **Skip First
+Line** (for a heading above the list; numbering starts below it) adjust them.
+Outline, shadow and background apply to bullets as to the text. Each bullet is
+drawn with its line's first character and belongs to it, so it animates with
+its line, word or character, and character numbers do not change.
+
 `build/texttest` draws text to a PNG outside Resolve (`texttest out.png --text
 "Hello" --outline 0.05 --boxes`), lists the installed fonts (`--fonts`), and
-checks the styling logic (`--selftest`).
+checks the styling logic (`--selftest`). `--bullet <n or name>` and the other
+`--bullet...` options draw bullets.
 
 ### Text Animator Title
 

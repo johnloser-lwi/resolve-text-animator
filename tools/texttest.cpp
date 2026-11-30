@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -278,6 +279,25 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(a, "--bgradius")) s.backgroundRadius = float(std::atof(next()));
     else if (!std::strcmp(a, "--bgblock")) s.backgroundPerLine = false;
     else if (!std::strcmp(a, "--styles")) styles = next();
+    else if (!std::strcmp(a, "--bullet")) {  // a type number (BulletType), or its menu name
+      s.bullets = true;
+      const char* v = next();
+      s.bulletType = rta::BulletType(0);
+      for (int k = 0; k < rta::kBulletTypeCount; ++k)
+        if (!std::strcmp(v, rta::bulletTypeName(rta::BulletType(k)))) s.bulletType = rta::BulletType(k);
+      if (std::isdigit(static_cast<unsigned char>(v[0])) && !std::strchr(v, '.') && !std::strchr(v, ')'))
+        s.bulletType = rta::BulletType(std::atoi(v));
+    } else if (!std::strcmp(a, "--bullettext")) s.bulletCustom = next();
+    else if (!std::strcmp(a, "--bulletimage")) s.bulletImage = next();
+    else if (!std::strcmp(a, "--bulletstart")) s.bulletStart = std::atoi(next());
+    else if (!std::strcmp(a, "--bulletsize")) s.bulletSize = float(std::atof(next()));
+    else if (!std::strcmp(a, "--bulletcolor")) {
+      s.bulletOwnColor = true;
+      s.bulletColor = parseColor(next());
+    } else if (!std::strcmp(a, "--bulletindent")) s.bulletIndent = float(std::atof(next()));
+    else if (!std::strcmp(a, "--bulletgap")) s.bulletGap = float(std::atof(next()));
+    else if (!std::strcmp(a, "--bulletoffset")) std::sscanf(next(), "%f,%f", &s.bulletOffsetX, &s.bulletOffsetY);
+    else if (!std::strcmp(a, "--bulletskip")) s.bulletSkipFirst = true;
     else if (!std::strcmp(a, "--mode")) {
       const char* m = next();
       mode = !std::strcmp(m, "char") ? rta::GroupMode::Character

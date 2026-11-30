@@ -1,6 +1,6 @@
 ---
 name: text-animator-title
-description: Style and animate Text Animator titles in DaVinci Resolve from a plain description, while the user stays on the Edit page. Use when the user wants a Text Animator Title (or any Fusion comp with the Text Animator node) restyled or reanimated — font, size, colour, outline, shadow, background box, position, per-word or per-character colour/size, and the in/out animation (fade, slide, scale, rotate, blur, timing, order, easing). Triggers on things like "make this title gold with a soft shadow", "animate it word by word rising from below", "lower third on the left", "make the word FREE red and bigger", "typewriter it", "faster", "add an exit".
+description: Style and animate Text Animator titles in DaVinci Resolve from a plain description, while the user stays on the Edit page. Use when the user wants a Text Animator Title (or any Fusion comp with the Text Animator node) restyled or reanimated — font, size, colour, outline, shadow, background box, bullets and numbered lists, position, per-word or per-character colour/size, and the in/out animation (fade, slide, scale, rotate, blur, timing, order, easing). Triggers on things like "make this title gold with a soft shadow", "animate it word by word rising from below", "lower third on the left", "make the word FREE red and bigger", "typewriter it", "faster", "add an exit".
 ---
 
 # Text Animator Title
@@ -54,8 +54,8 @@ comp may hold more than one). Paste this at the top of every `run_script`
 
 ```python
 TA_ID = "ofx.com.johnlwi.TextAnimator"
-COLORS = {"textColor", "textOutlineColor", "textShadowColor", "textBackgroundColor"}
-POINTS = {"textCenter", "textShadowOffset"}
+COLORS = {"textColor", "textOutlineColor", "textShadowColor", "textBackgroundColor", "textBulletColor"}
+POINTS = {"textCenter", "textShadowOffset", "textBulletOffset"}
 
 def ta_targets():
     proj = resolve.GetProjectManager().GetCurrentProject()

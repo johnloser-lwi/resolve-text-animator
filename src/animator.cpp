@@ -584,14 +584,20 @@ std::vector<float> spacingOffsets(const Segmentation& seg, const SpacingParams& 
   // rather than guess a pixel count.
   if (!sp.any() || seg.letterHeight <= 0.0f) return d;
   const float h = seg.letterHeight;
-  const int lines = std::max(1, seg.lineCount);
+  // Spacing moves what is on screen, so it counts the rows drawn: a wrapped
+  // paragraph is one line to the animation but several rows here.
+  const bool rows = seg.rowCount > 0;
+  const int lines = std::max(1, rows ? seg.rowCount : seg.lineCount);
+  auto rowOf = [&](const Group& g) { return rows && g.row >= 0 ? g.row : g.line; };
+  auto indexOf = [&](const Group& g) { return rows && g.indexInRow >= 0 ? g.indexInRow : g.indexInLine; };
 
   // How many units each line holds, so an anchor can be named as a position
   // within the line instead of as a pixel.
   std::vector<int> perLine(size_t(lines), 0);
-  for (const Group& g : seg.groups)
-    if (g.line >= 0 && size_t(g.line) < perLine.size())
-      perLine[size_t(g.line)] = std::max(perLine[size_t(g.line)], g.indexInLine + 1);
+  for (const Group& g : seg.groups) {
+    const int l = rowOf(g);
+    if (l >= 0 && size_t(l) < perLine.size()) perLine[size_t(l)] = std::max(perLine[size_t(l)], indexOf(g) + 1);
+  }
 
   float lineRef = 0.5f * float(lines - 1);
   if (sp.lineAnchor == LineAnchor::Top) lineRef = 0.0f;
@@ -599,8 +605,8 @@ std::vector<float> spacingOffsets(const Segmentation& seg, const SpacingParams& 
 
   for (size_t i = 0; i < seg.groups.size(); ++i) {
     const Group& g = seg.groups[i];
-    const int n =
-        (g.line >= 0 && size_t(g.line) < perLine.size()) ? std::max(1, perLine[size_t(g.line)]) : 1;
+    const int l = rowOf(g);
+    const int n = (l >= 0 && size_t(l) < perLine.size()) ? std::max(1, perLine[size_t(l)]) : 1;
 
     // The unit that stays put. Everything else moves away from it in proportion
     // to how many units separate them -- which is what tracking IS, a constant
@@ -609,8 +615,8 @@ std::vector<float> spacingOffsets(const Segmentation& seg, const SpacingParams& 
     if (sp.trackAnchor == TrackAnchor::Left) ref = 0.0f;
     if (sp.trackAnchor == TrackAnchor::Right) ref = float(n - 1);
 
-    d[i * 2 + 0] = (float(g.indexInLine) - ref) * sp.tracking * h;
-    d[i * 2 + 1] = (float(g.line) - lineRef) * sp.lineSpacing * h;
+    d[i * 2 + 0] = (float(indexOf(g)) - ref) * sp.tracking * h;
+    d[i * 2 + 1] = (float(l) - lineRef) * sp.lineSpacing * h;
   }
   return d;
 }
