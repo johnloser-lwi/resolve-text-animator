@@ -11,7 +11,7 @@
 //     --shadow 0.04,-0.04 --shadowsoft 0.05 --shadowcolor 0,0,0,0.6
 //     --bg --bgcolor 0.1,0.1,0.1,0.8 --bgpad 0.3 --bgradius 0.15 --bgblock
 //     --styles "0-4:size=1.5|color=1 0.2 0.2 1"
-//     --mode char|word|line --boxes             outline each unit, as Show Detection would
+//     --mode char|word|line|para --boxes          outline each unit, as Show Detection would
 //     --strip N                                 N frames of the entrance, stacked
 //     --size-px WxH                             frame size (default 1920x1080)
 //     --time                                    report how long drawing took
@@ -302,7 +302,8 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(a, "--mode")) {
       const char* m = next();
       mode = !std::strcmp(m, "char") ? rta::GroupMode::Character
-             : !std::strcmp(m, "line") ? rta::GroupMode::Line : rta::GroupMode::Word;
+             : !std::strcmp(m, "line") ? rta::GroupMode::Line
+             : !std::strcmp(m, "para") ? rta::GroupMode::Paragraph : rta::GroupMode::Word;
     } else if (!std::strcmp(a, "--boxes")) boxes = true;
     else if (!std::strcmp(a, "--strip")) strip = std::atoi(next());
     else if (!std::strcmp(a, "--size-px")) std::sscanf(next(), "%dx%d", &W, &H);

@@ -1384,7 +1384,8 @@ Segmentation segment(const ImageView& src, const DetectParams& params) {
                     glyphs[i].labels);
         break;
 
-      case GroupMode::Line: {
+      case GroupMode::Line:
+      case GroupMode::Paragraph: {  // pixels hold no paragraphs: rows
         RectI box;
         float lo = glyphs[0].sx1, hi = glyphs[0].sx2;
         std::vector<int> labels;

@@ -23,13 +23,17 @@
         downLeft: { in: 315, out: 135, glyph: '↙' }, downRight: { in: 225, out: 45, glyph: '↘' },
     };
     const PAD = [['upLeft', 'up', 'upRight'], ['left', null, 'right'], ['downLeft', 'down', 'downRight']];
-    const BY = [[0, 'Char'], [1, 'Word'], [2, 'Line'], [3, 'All']];
+    // Animate By's menu positions: Paragraph (4) came last, so it is shown
+    // here in its place rather than in its number's.
+    const BY = [[0, 'Char', 'Each character'], [1, 'Word', 'Each word'], [2, 'Line', 'Each line as drawn: a line that wraps is several'],
+        [4, 'Para', 'Each paragraph: what a line break starts, however many lines it wraps onto'], [3, 'All', 'Everything at once']];
     const DIST = { S: 2, M: 5, L: 12 };   // % of frame height
-    // Duration, and stagger per unit kind (characters overlap more than lines).
+    // Duration, and stagger per unit kind (characters overlap more than lines),
+    // indexed by Animate By: Char, Word, Line, All, Paragraph.
     const SPEED = {
-        Fast: { duration: 8, stagger: [1, 2, 4, 0] },
-        Normal: { duration: 12, stagger: [1.5, 3, 6, 0] },
-        Slow: { duration: 20, stagger: [2.5, 5, 9, 0] },
+        Fast: { duration: 8, stagger: [1, 2, 4, 0, 4] },
+        Normal: { duration: 12, stagger: [1.5, 3, 6, 0, 6] },
+        Slow: { duration: 20, stagger: [2.5, 5, 9, 0, 9] },
     };
     const EASES = {
         Smooth: { type: E.CUBIC_OUT },
@@ -175,7 +179,9 @@
             const mode = v.groupMode ?? 1;
             if (mode === 0) return t.replace(/\s/g, '').length;
             if (mode === 1) return t.split(/\s+/).filter(Boolean).length;
-            if (mode === 2) return t.split('\n').filter((x) => x.trim()).length;
+            const paras = t.split('\n').filter((x) => x.trim()).length;
+            if (mode === 2) return v.textWrap > 0 ? null : paras;   // wrapped rows: only the plugin knows
+            if (mode === 4) return paras;
             return 1;
         },
         // What Next would do to layer l at timeline frame f: { cues, value } or
@@ -397,11 +403,11 @@
                 return { s, btns };
             };
 
-            ui.by = seg(BY.map(([n, l]) => [n, l]), (n) => {
+            ui.by = seg(BY.map(([n, l, title]) => [n, l, title]), (n) => {
                 const v = { [k.by]: n };
                 const sp = speedName(stage, this.v() || {});
                 if (sp) v[k.stag] = SPEED[sp].stagger[n];
-                this.set(v, 'animate by ' + BY[n][1]);
+                this.set(v, 'animate by ' + BY.find((b) => b[0] === n)[1]);
             });
             row('By', ui.by.s);
 
@@ -485,6 +491,8 @@
                 }
                 const on = (btns, val, keys) => { for (const [x, btn] of btns) { btn.classList.toggle('on', x === val); btn.classList.toggle('mixed', x === val && mixed(keys)); } };
                 on(ui.by.btns, v[k.by], [k.by]);
+                // Paragraphs come from the Text tab's text; pixels have none.
+                for (const [n, btn] of ui.by.btns) if (n === 4) btn.disabled = !s.every((l) => l.values.textEnable);
                 on(ui.pad, dirName(stage, v), [k.anim, k.angle]);
                 on(ui.dist.btns, v[k.anim] === 1 ? distName(stage, v) : '-', [k.dist]);
                 on(ui.speed.btns, speedName(stage, v), [k.dur, k.stag]);

@@ -1914,17 +1914,20 @@ Segmentation segmentText(const TextRaster& raster, const DetectParams& params) {
   }
 
   // Lines that have something visible on them, numbered densely, top to bottom.
-  // A line is a paragraph -- what the line breaks separate -- so a line that
-  // wraps is still one line: one unit in Line mode, one step in Line Order.
+  // A line is a row as drawn, so a paragraph that wraps onto three rows is
+  // three lines -- in Line mode, Line Order and everywhere else. Paragraph mode
+  // alone counts what the line breaks separate: there a line is a paragraph.
+  const bool byPara = params.mode == GroupMode::Paragraph;
+  auto lineKey = [&](const LaidChar* c) { return byPara ? c->para : c->line; };
   std::map<int, int> lineOf;
-  for (const LaidChar* c : vis) lineOf.emplace(c->para, 0);
+  for (const LaidChar* c : vis) lineOf.emplace(lineKey(c), 0);
   {
     int n = 0;
     for (auto& kv : lineOf) kv.second = n++;
   }
   const size_t nLines = lineOf.size();
   std::vector<std::vector<int>> lineChars(nLines);  // visible indices, in order
-  for (size_t v = 0; v < vis.size(); ++v) lineChars[size_t(lineOf[vis[v]->para])].push_back(int(v));
+  for (size_t v = 0; v < vis.size(); ++v) lineChars[size_t(lineOf[lineKey(vis[v])])].push_back(int(v));
 
   // Unit boundaries within each line, by mode; then the overrides, which are
   // the same edits to the same set detection makes.
@@ -1942,6 +1945,7 @@ Segmentation segmentText(const TextRaster& raster, const DetectParams& params) {
           cut = vis[size_t(lc[j])]->word != vis[size_t(lc[j - 1])]->word;
           break;
         case GroupMode::Line:
+        case GroupMode::Paragraph:
           cut = false;
           break;
       }

@@ -37,9 +37,10 @@ refused by `SetInput` or reads back as None, the plugin changed: check there.
 | `textJustify` | choice | 1 | 0 Left, 1 Center, 2 Right | How lines line up with each other. |
 | `textWrap` | double | 0 | 0-1 | Wrap width as a fraction of frame width; 0 never wraps. |
 
-Lines are paragraphs: what `\n` separates. A line that wraps is still one
-line to the animation (one unit when Animate By is Line, one step in Line
-Order).
+Lines are rows as drawn: a paragraph (what `\n` separates) that wraps onto
+three rows is three lines -- three units when Animate By is Line, three steps
+in Line Order. `groupMode` 4 (Paragraph) animates each paragraph as one unit,
+wrapped rows and all.
 
 ### Bullets
 
@@ -169,7 +170,7 @@ the user sees their values in the Inspector.
 | Name | Type | Default | Range / options | What it does |
 |---|---|---|---|---|
 | `enableIn` | bool | 1 | | Animate on. |
-| `groupMode` | choice | 1 | 0 Character, 1 Word, 2 Line, 3 Object | What moves as one unit. |
+| `groupMode` | choice | 1 | 0 Character, 1 Word, 2 Line, 3 Object, 4 Paragraph | What moves as one unit. Line: a row as drawn (a wrapped paragraph is several). Paragraph: what a line break starts, however many rows it wraps onto -- Text tab text only; from an input's pixels it is the same as Line. |
 | `animation` | choice | 1 | 0 Fade, 1 Slide + Fade | Fade only, or slide in while fading. |
 | `fadeIn` | bool | 1 | | Fade with the movement. 0: each unit pops on fully opaque, still sliding / scaling / blurring as set (a hard typewriter: `groupMode` 0, `duration` 1, `fadeIn` 0). Titles made before this existed have no such input and fade. |
 | `startTime` | double | 0 | frames | Frames from the clip's first frame before the first unit starts. |

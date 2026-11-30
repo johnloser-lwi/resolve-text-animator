@@ -517,7 +517,7 @@ struct AnalysisCache {
 
   // One segmentation per grouping mode, because the entrance and the exit may
   // group differently -- words in, characters out. At most two are ever filled.
-  std::shared_ptr<const rta::Segmentation> byMode[4];
+  std::shared_ptr<const rta::Segmentation> byMode[rta::kGroupModeCount];
 
   // The Text tab's drawn text. Kept across a change of detection settings --
   // it does not depend on them -- but dropped with everything else when the
@@ -1968,7 +1968,7 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
   det.charPadding = float(std::max(0.0, _charPadding->getValueAtTime(args.time)));
   det.minMarkArea = float(std::max(0.0, _minMarkArea->getValueAtTime(args.time)));
   det.maxLetterGap = float(std::max(0.0, _maxLetterGap->getValueAtTime(args.time)));
-  det.mode = rta::GroupMode(choiceAt(_groupMode, args.time, 0, 3));
+  det.mode = rta::GroupMode(choiceAt(_groupMode, args.time, 0, rta::kGroupModeCount - 1));
 
   // Where the text sits. Deliberately NOT part of DetectParams: it changes the
   // picture, never the measurement, so it must not invalidate the analysis.
@@ -2032,7 +2032,7 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     anim.out = rta::mirrorStage(in, mirrorOut);
   } else {
     rta::StageSettings& o = anim.out;
-    outMode = rta::GroupMode(choiceAt(_outGroupMode, args.time, 0, 3));
+    outMode = rta::GroupMode(choiceAt(_outGroupMode, args.time, 0, rta::kGroupModeCount - 1));
     o.animation = rta::Animation(choiceAt(_outAnimation, args.time, 0, 1));
     o.fade = _outFade->getValueAtTime(args.time);
     o.easing = rta::Easing(choiceAt(_outEasing, args.time, 0, 5));
@@ -3460,11 +3460,14 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
         "as SHAPES rather than as type: one connected region of alpha is one element, with "
         "no letters, words or lines assumed anywhere. Use it for logos, icons and any PNG of "
         "loose parts -- and reach for Character Padding when two nearly-touching parts should "
-        "move as one.");
+        "move as one. Line is a row as drawn, so a wrapped line is several; Paragraph is "
+        "what the line breaks separate, however many rows it wraps onto (text from the "
+        "Text tab; read from an input's pixels it is the same as Line).");
     p->appendOption("Character");
     p->appendOption("Word");
     p->appendOption("Line");
     p->appendOption("Object");
+    p->appendOption("Paragraph");  // added later: saved projects keep their numbers
     p->setDefault(1);
     addParam(page, p);
   }
@@ -3698,6 +3701,7 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->appendOption("Word");
     p->appendOption("Line");
     p->appendOption("Object");
+    p->appendOption("Paragraph");
     p->setDefault(1);
     addParam(page, p);
   }

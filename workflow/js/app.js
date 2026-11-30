@@ -401,7 +401,8 @@ App.units = function (l, out) {
     const t = String(v.textString || '');
     if (mode === 0) return Math.max(1, t.replace(/\s/g, '').length);
     if (mode === 1) return Math.max(1, t.split(/\s+/).filter(Boolean).length);
-    if (mode === 2) return Math.max(1, t.split('\n').length);
+    // Lines as drawn: a wrapped one is more, which only the plugin knows.
+    if (mode === 2 || mode === 4) return Math.max(1, t.split('\n').filter((x) => x.trim()).length);
     return 1;
 };
 

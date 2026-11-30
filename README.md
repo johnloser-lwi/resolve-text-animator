@@ -174,7 +174,7 @@ on-screen controls on the Edit page.
 | Tab | Groups and controls |
 |---|---|
 | **Text** | **Text**: Use This Text, Input (Replace / Text Over Input), Text, Font, Style, Size, Color, Tracking, Line Spacing, Paragraph Spacing · **Layout**: Center, Horizontal and Vertical Anchor, Justify, Wrap Width · **Bullets**: on/off, Bullet (12 shapes, 9 numbering styles, Custom Text, Image), Custom Text, Image, Start Number, Size, Own Color and Color, Gap, Indent, Offset, Skip First Line · **Outline**: on/off, colour, thickness · **Shadow**: on/off, colour, offset, softness · **Background**: on/off, colour, padding, corner radius, a box per line or one round all · **Character Styling**: Selected Characters, Select All / None, and the selection's Font, Style, Size, Color, Tracking and Baseline Shift; Clear Selected / All Styling. Off, only the switch shows |
-| **In** | **Setup**: In Animation, Animate By (Character / Word / Line / Object), Animation (Fade, Slide + Fade), Fade (off: each unit pops on fully opaque, still moving as set) · **Timing**: Set Start to Playhead, Start / Duration / Stagger (**frames**, from the clip's first frame; fractional stagger allowed), Stagger by Length · **Motion**: Distance Units (% of Frame Height, % of Text Height, Pixels), Slide Distance / Angle (90° rises from below), Start Scale / Rotation / Blur · **Easing**: Easing (Linear, Smoothstep, Cubic Out, Back Out, Custom, Spring), Bounce (Spring only), Show Curve Editor, Curve X1–Y2 |
+| **In** | **Setup**: In Animation, Animate By (Character / Word / Line / Object / Paragraph), Animation (Fade, Slide + Fade), Fade (off: each unit pops on fully opaque, still moving as set) · **Timing**: Set Start to Playhead, Start / Duration / Stagger (**frames**, from the clip's first frame; fractional stagger allowed), Stagger by Length · **Motion**: Distance Units (% of Frame Height, % of Text Height, Pixels), Slide Distance / Angle (90° rises from below), Start Scale / Rotation / Blur · **Easing**: Easing (Linear, Smoothstep, Cubic Out, Back Out, Custom, Spring), Bounce (Spring only), Show Curve Editor, Curve X1–Y2 |
 | **Out** | **Setup**: Out Animation, Link to In, Mirror, Out Animate By, Out Animation Type, Out Fade · **Timing**: Set End to Playhead, End Offset (frames before the clip end at which it finishes), Clip Length Override, Out Duration / Stagger · **Motion**: Out Slide Distance / Angle, Out End Scale / Rotation / Blur, Out Easing, Out Bounce. All but the first three apply only with Link to In off |
 | **Order** | **Order**: Order (Forward, Reverse, Center Out, Random, Manual), Line Order, Random Seed, Manual Order · **Links**: Link Elements · **Sequence**: Sequence · **Reveal Range**: Start At / End At Element, One Element Per Clip, Isolate · **Out Order**: the exit's own Order, Line Order and Random Seed |
 | **Detect** | **Detection**: Alpha Threshold, Word Gap, Character Gap, Character Padding, Min Mark Size, Auto Italic, Italic Slant, Reference Text · **Overrides**: Merge At, Split Before, Clear Overrides |
@@ -220,10 +220,12 @@ between the characters are styled too; between separate picks they are not. Styl
 characters when the text is edited: typing inside a styled run continues its
 style, typing elsewhere does not.
 
-**Lines** are what the line breaks separate. A line that wraps onto several
-rows is still one line: one unit when Animate By is Line, one step in Line
-Order. (Tracking and Line Spacing offsets on the Spacing tab still move the
-rows you see.) **Paragraph Spacing** adds space between lines only where a
+**Lines** are the rows you see: a paragraph that wraps onto three rows is
+three lines, three units when Animate By is Line and three steps in Line
+Order. Animate By **Paragraph** moves each paragraph -- what a line break
+starts -- as one unit, however many rows it wraps onto. Paragraph needs the
+Text tab's own text: a title read from an input's pixels has no line breaks
+to go by, and there Paragraph works as Line. **Paragraph Spacing** adds space between lines only where a
 line break starts one, in text sizes: wrapped rows stay at Line Spacing. A
 blank line keeps its own height and adds no second gap.
 
@@ -592,7 +594,7 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
     rotation, scale, order, the exit and the rest go back to the plugin's
     defaults first -- keeping only when it plays (Start, End Offset). Tick
     *Keep my other settings* to change only what the look sets.
-  - *In* and *Out*: animate by Char / Word / Line / All, a pad for the
+  - *In* and *Out*: animate by Char / Word / Line / Para / All (Para greyed out for a title that reads an input instead of its own text), a pad for the
     direction (the centre: no movement), Scale and Blur, Distance, Speed and
     four easings, with Curve… opening the full curve editor. The exit can be
     Off, Reverse (back the way it came), Continue (on through) or Own.

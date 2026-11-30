@@ -30,7 +30,11 @@ namespace rta {
 //
 // Character Padding is the control that matters here: it is what decides whether
 // two nearly-touching parts of a drawing are one object or two.
-enum class GroupMode { Character = 0, Word = 1, Line = 2, Object = 3 };
+// Saved projects store the menu position, so new modes go at the end.
+// Line is a row as drawn, wrapped rows included; Paragraph is what the line
+// breaks separate (the Text tab knows; read from pixels it is the same as Line).
+enum class GroupMode { Character = 0, Word = 1, Line = 2, Object = 3, Paragraph = 4 };
+constexpr int kGroupModeCount = 5;
 
 struct DetectParams {
   float alphaThreshold = 0.15f;
