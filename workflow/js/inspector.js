@@ -24,6 +24,30 @@ class LiveWriter {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const toHex = (r, g, b) => '#' + [r, g, b].map((x) => Math.round(Math.max(0, Math.min(1, x || 0)) * 255).toString(16).padStart(2, '0')).join('');
 const fromHex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+// A pasted or typed hex colour: #RGB, #RRGGBB or #RRGGBBAA, with or without
+// the #, any case, spaces ignored. -> { rgb: '#rrggbb', alpha: 0-1 | null } or null.
+function parseHex(s) {
+    let h = String(s || '').trim().replace(/^#/, '').replace(/\s+/g, '');
+    if (!/^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(h)) return null;
+    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+    return { rgb: '#' + h.slice(0, 6).toLowerCase(), alpha: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : null };
+}
+// The hex field beside a colour picker: shows the colour, takes a paste.
+function hexField(onSet) {
+    const inp = Object.assign(document.createElement('input'), { className: 'hex', spellcheck: false, placeholder: '#RRGGBB', title: 'Hex colour: paste or type, Enter' });
+    const take = () => {
+        const c = parseHex(inp.value);
+        if (!c) { inp.classList.add('bad'); return; }
+        inp.classList.remove('bad');
+        inp.value = c.rgb.toUpperCase();
+        onSet(c);
+    };
+    inp.addEventListener('change', take);
+    inp.addEventListener('paste', () => setTimeout(take, 0));
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { take(); inp.blur(); } });
+    inp.addEventListener('input', () => inp.classList.remove('bad'));
+    return inp;
+}
 const fmt = (v) => (typeof v === 'number' ? String(Math.round(v * 10000) / 10000) : '');
 
 const Inspector = {
@@ -206,26 +230,38 @@ const Inspector = {
         const w = document.createElement('div');
         w.className = 'col';
         const pick = Object.assign(document.createElement('input'), { type: 'color' });
-        const alpha = Object.assign(document.createElement('input'), { type: 'number', min: 0, max: 1, step: 0.05, title: 'Opacity' });
+        const alpha = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 1, step: 0.01, className: 'alpha' });
         const lab = document.createElement('span');
         lab.className = 'dim';
         lab.textContent = 'α';
-        w.append(pick, lab, alpha);
-        row.appendChild(w);
         const live = new LiveWriter(row.firstChild.textContent);
+        const liveA = new LiveWriter(row.firstChild.textContent + ' opacity');
+        let sliding = false;
+        const showAlpha = (a) => { alpha.value = a; alpha.title = 'Opacity ' + Math.round(a * 100) + '%'; };
+        alpha.addEventListener('pointerdown', () => { sliding = true; });
+        alpha.addEventListener('input', () => { showAlpha(+alpha.value); liveA.send({ [p.name + 'Alpha']: +alpha.value }, false); });
+        alpha.addEventListener('change', () => { sliding = false; liveA.send({ [p.name + 'Alpha']: +alpha.value }, true); });
         const vals = (hex) => { const [r, g, b] = fromHex(hex); return { [p.name + 'Red']: r, [p.name + 'Green']: g, [p.name + 'Blue']: b }; };
+        const hex = hexField((c) => {
+            pick.value = c.rgb;
+            const v = vals(c.rgb);
+            if (c.alpha !== null) { v[p.name + 'Alpha'] = c.alpha; showAlpha(c.alpha); }
+            App.edit(v, { label: row.firstChild.textContent });
+        });
+        w.append(pick, hex, lab, alpha);
+        row.appendChild(w);
         let picking = false;
-        pick.addEventListener('input', () => { picking = true; live.send(vals(pick.value), false); });
+        pick.addEventListener('input', () => { picking = true; hex.value = pick.value.toUpperCase(); live.send(vals(pick.value), false); });
         pick.addEventListener('change', () => { picking = false; live.send(vals(pick.value), true); });
-        alpha.addEventListener('change', () => { const a = parseFloat(alpha.value); if (Number.isFinite(a)) App.edit({ [p.name + 'Alpha']: Math.max(0, Math.min(1, a)) }); });
         return {
             row,
-            busy: () => picking || document.activeElement === alpha,
+            busy: () => picking || sliding || document.activeElement === hex,
             update: () => {
                 const parts = ['Red', 'Green', 'Blue', 'Alpha'].map((c) => this.value(p.name + c));
                 row.classList.toggle('mixed', parts.some((x) => x.mixed));
                 pick.value = toHex(parts[0].v, parts[1].v, parts[2].v);
-                alpha.value = fmt(parts[3].v ?? 1);
+                hex.value = pick.value.toUpperCase();
+                showAlpha(parts[3].v ?? 1);
             },
         };
     },
@@ -413,8 +449,10 @@ const Inspector = {
             const useCol = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!f.color, title: 'Use a colour' });
             const parts = f.color ? f.color.split(' ').map(Number) : [1, 1, 1, 1];
             const col = Object.assign(document.createElement('input'), { type: 'color', value: toHex(parts[0], parts[1], parts[2]) });
-            col.addEventListener('input', () => { useCol.checked = true; });
-            colW.append(useCol, col);
+            const colHex = hexField((c) => { col.value = c.rgb; useCol.checked = true; });
+            colHex.value = col.value.toUpperCase();
+            col.addEventListener('input', () => { useCol.checked = true; colHex.value = col.value.toUpperCase(); });
+            colW.append(useCol, col, colHex);
             field('Color', colW);
             const font = field('Font', document.createElement('select'));
             font.add(new Option('(text font)', ''));

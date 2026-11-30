@@ -232,6 +232,186 @@ handle('placeLayout', async ({ name, fromTrack }) => {
     return out;
 });
 
+// Effects: sets of Fusion nodes kept as templates (<name>.json: name, the
+// nodes' text), each with a preview (<name>.jpg as a data URL). Built live
+// after each title's group (ta.effects, from effects.templateNodes).
+// Deleting moves to .trash, for Undo while the panel runs.
+const effectsLib = require('./lib/effects');
+const FX_DIR = path.join(DATA_DIR, 'effects');
+const FX_TRASH = path.join(FX_DIR, '.trash');
+try { fs.mkdirSync(FX_DIR, { recursive: true }); fs.rmSync(FX_TRASH, { recursive: true, force: true }); } catch {}
+const fxFile = (n, dir = FX_DIR) => path.join(dir, safeName(n) + '.json');
+const fxPreview = (n, dir = FX_DIR) => path.join(dir, safeName(n) + '.jpg');
+const readFx = (n) => JSON.parse(fs.readFileSync(fxFile(n), 'utf8'));
+
+handle('effects', () => fs.readdirSync(FX_DIR).filter((f) => f.endsWith('.json')).map((f) => {
+    try {
+        const t = JSON.parse(fs.readFileSync(path.join(FX_DIR, f), 'utf8'));
+        let preview = null;
+        try { preview = fs.readFileSync(fxPreview(t.name), 'utf8'); } catch { /* none yet */ }
+        return { name: t.name, nodes: t.nodes, preview, time: fs.statSync(path.join(FX_DIR, f)).mtimeMs };
+    } catch { return null; }
+}).filter(Boolean).sort((a, b) => b.time - a.time));
+
+// Checks pasted nodes and keeps them as a template.
+handle('saveEffect', ({ name, text }) => {
+    const n = safeName(name);
+    if (!n) throw new Error('An effect needs a name.');
+    const set = effectsLib.describeSet(text);
+    fs.writeFileSync(fxFile(n), JSON.stringify({ name: n, text, nodes: set.nodes }, null, 1));
+    fs.rmSync(fxPreview(n), { force: true });
+    return { name: n, nodes: set.nodes };
+});
+handle('deleteEffect', ({ name }) => {
+    fs.mkdirSync(FX_TRASH, { recursive: true });
+    for (const [a, b] of [[fxFile(name), fxFile(name, FX_TRASH)], [fxPreview(name), fxPreview(name, FX_TRASH)]]) if (fs.existsSync(a)) fs.renameSync(a, b);
+    return true;
+});
+handle('restoreEffect', ({ name }) => {
+    for (const [a, b] of [[fxFile(name, FX_TRASH), fxFile(name)], [fxPreview(name, FX_TRASH), fxPreview(name)]]) if (fs.existsSync(a)) fs.renameSync(a, b);
+    return true;
+});
+
+// The preview: the layer rendered alone at `frame`, effect and all.
+async function effectPreview(name, uid, frame) {
+    const [url] = await timeline.composite([uid], [frame], 480);
+    if (url) fs.writeFileSync(fxPreview(name), url);
+    return url;
+}
+handle('effectPreview', ({ name, uid, frame }) => effectPreview(name, uid, frame));
+
+// One live step on a title's effect (ta.effects). An effect an older version
+// put inside the title's group is first moved out after it: read as a
+// template, taken out through the comp file, built again live.
+const ta = require('./lib/ta');
+async function fx(key, step) {
+    const [uid, tool] = key.split('#');
+    if (step.op !== 'read' && step.op !== 'bypass' && step.op !== 'label') {
+        const r = await ta.effects(await timeline.comp(uid), tool, { op: 'read' });
+        if (r.legacy) await moveOut(uid, tool);
+    }
+    return ta.effects(await timeline.comp(uid), tool, step);
+}
+// Resolve's viewer, redrawn after an effect changes (timeline.refreshViewer).
+async function refresh() {
+    try { await timeline.refreshViewer(); } catch (e) { log('refresh viewer', String(e)); }
+}
+async function moveOut(uid, tool) {
+    const text = await timeline.compText(uid);
+    let t = null;
+    try { t = effectsLib.templateFrom(text, tool); } catch { /* nothing to keep */ }
+    const label = effectsLib.effectOf(text, tool);
+    await timeline.swapComp(uid, (x) => effectsLib.applyToComp(x, tool, null));
+    log('effect: moved an in-group effect out of', uid, '-- reopen the project to refresh its Edit page inspector');
+    if (t) await ta.effects(await timeline.comp(uid), tool, Object.assign({ op: 'set', label: label || 'Custom' }, effectsLib.templateNodes(t.text, t.headInput)));
+}
+
+// Puts template `name` after each layer's title (null: takes any effect out).
+handle('applyEffect', async ({ keys, name, previewFrame }) => {
+    const t = name ? readFx(name) : null;
+    const steps = t ? effectsLib.templateNodes(t.text, t.headInput) : { nodes: [] };
+    const done = [];
+    for (const key of keys) {
+        await fx(key, Object.assign({ op: 'set', label: t ? t.name : null }, steps));
+        if (t && !fs.existsSync(fxPreview(t.name)) && previewFrame !== undefined) {
+            try { await effectPreview(t.name, key.split('#')[0], previewFrame); } catch (e) { log('effect preview', String(e)); }
+        }
+        done.push(key);
+    }
+    await refresh();
+    return done;
+});
+
+// The effect of one title onto another, node for node (for + Text and
+// Duplicate), under the same name.
+handle('copyEffect', async ({ from, to }) => {
+    const [uid, tool] = from.split('#');
+    const text = await timeline.compText(uid);
+    const t = effectsLib.templateFrom(text, tool);
+    await fx(to, Object.assign({ op: 'set', label: effectsLib.effectOf(text, tool) || 'Custom' }, effectsLib.templateNodes(t.text, t.headInput)));
+    await refresh();
+    return true;
+});
+
+// --- The effect stack: nodes added, removed, reordered and adjusted one by
+// one, on the selected titles; live steps (ta.effects), and plain reads and
+// writes of ordinary settings.
+const TYPES_FILE = path.join(DATA_DIR, 'nodetypes.json');
+const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+
+handle('nodeTypes', async ({ key, refresh }) => {
+    if (!refresh) { const cached = readJson(TYPES_FILE, null); if (cached) return cached; }
+    if (!key) return [];
+    const [uid] = key.split('#');
+    const list = await ta.nodeTypes(await timeline.comp(uid));
+    list.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+    fs.writeFileSync(TYPES_FILE, JSON.stringify(list));
+    return list;
+});
+
+async function chainOf(key) {
+    const r = await fx(key, { op: 'read' });
+    const names = new Map(readJson(TYPES_FILE, []).map((t) => [t.id, t.name]));
+    // (An empty Lua table comes back as {}.)
+    return (Array.isArray(r.nodes) ? r.nodes : []).map((n) => ({ name: n.name, id: n.id, label: names.get(n.id) || String(n.id).split('.').pop(), bypass: !!n.bypass, loose: !!n.loose }));
+}
+handle('chain', ({ key }) => chainOf(key));
+
+// op: { add: type } | { remove: name } | { move: name, to } | { bypass: name, on }
+handle('chainEdit', async ({ keys, op }) => {
+    const done = [];
+    for (const key of keys) {
+        let step;
+        if (op.add) step = { op: 'add', type: op.add, base: String(op.add).split('.').pop().replace(/[^A-Za-z0-9]/g, '') || 'Node' };
+        else {
+            const name = op.remove || op.move || op.bypass;
+            if (!(await chainOf(key)).some((n) => n.name === name)) continue;   // not on this title
+            step = op.remove ? { op: 'remove', name } : op.move ? { op: 'move', name, to: op.to } : { op: 'bypass', name, on: !!op.on };
+        }
+        await fx(key, step);
+        done.push(key);
+    }
+    if (done.length) await refresh();
+    return done;
+});
+
+handle('nodeControls', async ({ key, node }) => {
+    const [uid] = key.split('#');
+    return ta.nodeControls(await timeline.comp(uid), node);
+});
+handle('nodeValues', async ({ keys, node, ids }) => {
+    const out = {};
+    for (const key of keys) {
+        const [uid] = key.split('#');
+        const v = await ta.nodeValues(await timeline.comp(uid), node, ids);
+        if (v) out[key] = v;
+    }
+    return out;
+});
+handle('nodeWrite', async ({ keys, node, values, undo, label }) => {
+    const done = [];
+    for (const key of keys) {
+        const [uid] = key.split('#');
+        if (await ta.nodeWrite(await timeline.comp(uid), node, values, undo, label)) done.push(key);
+    }
+    // The last write of a drag (or a single edit): show it in Resolve's viewer.
+    if (done.length && undo !== 'begin' && undo !== 'none') await refresh();
+    return done;
+});
+
+// The selected title's effect, kept as a template (with a preview).
+handle('templateFrom', async ({ key, name, frame }) => {
+    const n = safeName(name);
+    if (!n) throw new Error('A template needs a name.');
+    const [uid, tool] = key.split('#');
+    const t = effectsLib.templateFrom(await timeline.compText(uid), tool);
+    fs.writeFileSync(fxFile(n), JSON.stringify({ name: n, text: t.text, nodes: t.nodes, headInput: t.headInput }, null, 1));
+    try { await effectPreview(n, uid, frame); } catch (e) { log('template preview', String(e)); }
+    // The title now carries that template by name.
+    await fx(key, { op: 'label', label: n });
+    return { name: n, nodes: t.nodes };
+});
+
 function createWindow() {
     mainWindow = new BrowserWindow({
         width: 1440,

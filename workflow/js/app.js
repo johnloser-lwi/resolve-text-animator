@@ -13,7 +13,7 @@ const App = {
     busy: 0,
     showFootage: true,   // off: the stage shows the titles alone, no footage
     fontPending: 0,
-    listeners: { layers: [], selection: [], values: [], frame: [], reference: [] },
+    listeners: { layers: [], selection: [], values: [], frame: [], reference: [], node: [] },
 
     on(what, fn) { this.listeners[what].push(fn); },
     emit(what) { for (const fn of this.listeners[what]) { try { fn(); } catch (e) { console.error(e); } } },
@@ -235,6 +235,7 @@ const App = {
         const e = this.history.pop();
         if (!e) { this.status('Nothing to undo in the panel'); return; }
         this.future.push(e);
+        if (e.kind === 'node') return this.replayNode(e, 'before', 'Undo ' + e.label);
         await this.replay(e.before, 'Undo ' + e.label);
     },
 
@@ -242,7 +243,26 @@ const App = {
         const e = this.future.pop();
         if (!e) { this.status('Nothing to redo'); return; }
         this.history.push(e);
+        if (e.kind === 'node') return this.replayNode(e, 'after', 'Redo ' + e.label);
         await this.replay(e.after, 'Redo ' + e.label);
+    },
+
+    // Effect-node edits: { node, before: { key: values }, after: { key: values } }.
+    recordNode(entry) {
+        this.history.push(Object.assign({ kind: 'node' }, entry));
+        if (this.history.length > 200) this.history.shift();
+        this.future = [];
+    },
+
+    async replayNode(e, which, label) {
+        for (const [key, values] of Object.entries(e[which])) {
+            if (!this.layer(key)) continue;
+            try { await this.call('nodeWrite', { keys: [key], node: e.node, values, label }); } catch (err) { this.status(err.message, true); }
+        }
+        this.gen++;
+        this.emit('frame');
+        this.emit('node');
+        this.status(label);
     },
 
     async replay(perKey, label) {

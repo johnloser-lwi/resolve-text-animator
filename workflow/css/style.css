@@ -83,7 +83,10 @@ main { flex: 1; display: flex; min-height: 0; }
 .pt input { width: 50%; min-width: 0; }
 .col { display: flex; gap: 6px; align-items: center; }
 .col input[type=color] { width: 44px; height: 22px; padding: 0 2px; }
-.col input[type=number] { width: 60px; }
+.col input[type=number] { width: 46px; min-width: 0; }
+.col input.alpha { flex: 1; min-width: 36px; accent-color: var(--accent); }
+.col .hex { width: 74px; min-width: 0; font-family: Menlo, monospace; font-size: 11px; text-transform: uppercase; }
+.col .hex.bad { border-color: var(--danger); }
 select { width: 100%; }
 .font { display: flex; flex-direction: column; gap: 5px; }
 .styles .preview { background: #151517; border: 1px solid var(--line); border-radius: 4px; padding: 6px; font-size: 14px; line-height: 1.6; user-select: text; white-space: pre-wrap; cursor: text; min-height: 34px; }

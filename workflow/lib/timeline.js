@@ -1,6 +1,10 @@
 // The timeline side: which clips hold Text Animator nodes, where they sit,
 // rendering frames, and placing new titles.
 const { nativeImage } = require('electron');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { runLua } = require('./fusion');
 const ta = require('./ta');
 const schema = require('../js/schema');
 const { log } = require('./log');
@@ -418,6 +422,63 @@ class Timeline {
         return true;
     }
 
+    // Changes a title's comp through a file: Resolve exports it, `edit(text)
+    // -> text` changes the text, and Resolve imports it back. Used only to
+    // take out an effect an older version of the panel put inside a title's
+    // group: an imported comp leaves the Edit page inspector empty for that
+    // title until the project is reopened (effects are built live now, see
+    // ta.effects). Returns what edit returned.
+    async swapComp(uid, edit) {
+        const it = await this.item(uid);
+        const before = listOf(await it.GetFusionCompNameList());
+        if (!before.length) throw new Error('That clip has no Fusion comp.');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-fx-'));
+        try {
+            const src = path.join(dir, 'title.comp');
+            await it.ExportFusionComp(src, 1);
+            // The file can land a moment after the call returns.
+            for (let t0 = Date.now(); !fs.existsSync(src) || fs.statSync(src).size < 100; ) {
+                if (Date.now() - t0 > 3000) throw new Error('Resolve did not export the title\'s comp.');
+                await new Promise((r) => setTimeout(r, 25));
+            }
+            const result = edit(fs.readFileSync(src, 'utf8'));
+            const text = typeof result === 'string' ? result : result.text;
+            const dst = path.join(dir, 'edited.comp');
+            fs.writeFileSync(dst, text);
+            if (!(await it.ImportFusionComp(dst))) throw new Error('Resolve did not take the edited comp.');
+            // Resolve 21.2 replaces a title's only comp in place. Should it
+            // add a version instead, switch to that one and drop the old.
+            const after = listOf(await it.GetFusionCompNameList());
+            const added = after.find((n) => !before.includes(n));
+            if (added) {
+                await it.LoadFusionCompByName(added);
+                for (const n of before) await it.DeleteFusionCompByName(n);
+                await it.RenameFusionCompByName(added, before[0]);
+            }
+            this.tools.delete(uid);
+            return result;
+        } finally {
+            try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp */ }
+        }
+    }
+
+    // A title's comp as text (to save its effect as a template).
+    async compText(uid) {
+        const it = await this.item(uid);
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-fx-'));
+        try {
+            const src = path.join(dir, 'title.comp');
+            await it.ExportFusionComp(src, 1);
+            for (let t0 = Date.now(); !fs.existsSync(src) || fs.statSync(src).size < 100; ) {
+                if (Date.now() - t0 > 3000) throw new Error('Resolve did not export the title\'s comp.');
+                await new Promise((r) => setTimeout(r, 25));
+            }
+            return fs.readFileSync(src, 'utf8');
+        } finally {
+            try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp */ }
+        }
+    }
+
     async remove(uids) {
         const { tl } = await this.ctx();
         const items = [];
@@ -439,6 +500,20 @@ class Timeline {
         const { tl } = await this.ctx();
         const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
         return tl.SetCurrentTimecode(frameToTc(f, fps));
+    }
+
+    // Resolve's viewer does not redraw when a title's comp changes under it
+    // (an effect node bypassed, added, removed). Stepping the playhead one
+    // frame away and back makes it render the frame again.
+    async refreshViewer() {
+        const { tl } = await this.ctx();
+        const tc = await tl.GetCurrentTimecode();
+        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
+        const f = tcToFrame(tc, fps);
+        const away = f + 1 < Number(await tl.GetEndFrame()) ? f + 1 : f - 1;
+        await tl.SetCurrentTimecode(frameToTc(away, fps));
+        await new Promise((r) => setTimeout(r, 40));
+        await tl.SetCurrentTimecode(tc);
     }
 }
 

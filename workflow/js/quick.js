@@ -449,6 +449,8 @@
             try { localStorage.setItem('ta.side', mode); } catch { /* per-viewer */ }
             for (const b of document.querySelectorAll('#sideMode button')) b.classList.toggle('on', b.dataset.mode === mode);
             $('quick').classList.toggle('hidden', mode !== 'quick');
+            $('fxPage').classList.toggle('hidden', mode !== 'fx');
+            if (mode === 'fx' && typeof Fx !== 'undefined') Fx.refresh();   // eslint-disable-line no-undef
             for (const id of ['tabs', 'mixedNote', 'groups']) $(id).classList.toggle('hidden', mode !== 'inspector');
         },
     };

@@ -64,6 +64,9 @@
         { name: 'Old one', layers: 1, length: 72, fps: 24, preview: null },
     ];
     window.mockStore = store;
+    window.mockChains = {};
+    window.mockTemplates = [];
+    window.mockTypes = [{ id: 'Glow', name: 'Glow', category: 'Blur' }, { id: 'Blur', name: 'Blur', category: 'Blur' }, { id: 'Fuse.NeoGlow', name: 'Neo Glow', category: 'NeoEdit' }, { id: 'ofx.com.blackmagicdesign.resolvefx.DropShadow', name: 'Drop Shadow', category: 'Resolve FX Stylize' }, { id: 'Transform', name: 'Transform', category: 'Transform' }];
     window.mockPlayhead = 60;
     window.mockWrites = [];
     window.ta = {
@@ -84,6 +87,75 @@
         onTop: async (on) => { window.mockOnTop = on; return on; },
         footage: async () => window.mockFootage || [],
         audioClips: async () => window.mockAudio || [],
+        // The effect stack, in memory: uid -> [{ name, id, label, bypass, values }]
+        chain: async ({ key }) => clone((window.mockChains[key.split('#')[0]] || []).map(({ values, ...n }) => n)),
+        chainEdit: async ({ keys, op }) => {
+            for (const key of keys) {
+                const uid = key.split('#')[0];
+                const ch = window.mockChains[uid] = window.mockChains[uid] || [];
+                if (op.add) {
+                    const t = window.mockTypes.find((x) => x.id === op.add);
+                    const base = op.add.split('.').pop().replace(/[^A-Za-z0-9]/g, '');
+                    let n = 1; while (ch.some((c) => c.name === 'TAPost_' + base + n)) n++;
+                    ch.push({ name: 'TAPost_' + base + n, id: op.add, label: t ? t.name : base, bypass: false, values: { Size: 0.5, Gain: 1, ColorRed: 1, ColorGreen: 0.8, ColorBlue: 0.2, ColorAlpha: 1, Mode: 0, Blend: 1 } });
+                } else if (op.remove) { const i = ch.findIndex((c) => c.name === op.remove); if (i >= 0) ch.splice(i, 1); }
+                else if (op.move) { const i = ch.findIndex((c) => c.name === op.move); if (i >= 0) { const [c] = ch.splice(i, 1); ch.splice(op.to, 0, c); } }
+                else if (op.bypass) { const c = ch.find((x) => x.name === op.bypass); if (c) c.bypass = op.on; }
+                const l = store.find((x) => x.uid === uid); if (l) l.values.effect = ch.length ? 'Custom' : '';
+            }
+            window.mockChainOps = (window.mockChainOps || []).concat([op]);
+            return keys;
+        },
+        nodeControls: async ({ key, node }) => {
+            const c = (window.mockChains[key.split('#')[0]] || []).find((x) => x.name === node);
+            const v = c.values;
+            return [
+                { i: 1, id: 'Size', name: 'Size', control: 'SliderControl', type: 'Number', min: 0, max: 2, value: v.Size },
+                { i: 2, id: 'Gain', name: 'Gain', control: 'SliderControl', type: 'Number', min: 0, max: 4, value: v.Gain },
+                { i: 3, id: 'ColorRed', name: 'Color Red', control: 'ColorControl', type: 'Number', group: 7, gid: 0, value: v.ColorRed },
+                { i: 4, id: 'ColorGreen', name: 'Color Green', control: 'ColorControl', type: 'Number', group: 7, gid: 1, value: v.ColorGreen },
+                { i: 5, id: 'ColorBlue', name: 'Color Blue', control: 'ColorControl', type: 'Number', group: 7, gid: 2, value: v.ColorBlue },
+                { i: 6, id: 'ColorAlpha', name: 'Color Alpha', control: 'ColorControl', type: 'Number', group: 7, gid: 3, value: v.ColorAlpha },
+                { i: 7, id: 'Mode', name: 'Mode', control: 'ComboControl', type: 'Number', options: ['Soft', 'Hard', 'Bloom'], value: v.Mode },
+                { i: 8, id: 'Blend', name: 'Blend', control: 'SliderControl', type: 'Number', min: 0, max: 1, value: v.Blend },
+            ];
+        },
+        nodeValues: async ({ keys, node, ids }) => {
+            const out = {};
+            for (const key of keys) { const c = (window.mockChains[key.split('#')[0]] || []).find((x) => x.name === node); if (c) { out[key] = {}; for (const id of ids) out[key][id] = c.values[id]; } }
+            return out;
+        },
+        nodeWrite: async ({ keys, node, values, undo }) => {
+            window.mockNodeWrites = (window.mockNodeWrites || []).concat([{ keys, node, values, undo }]);
+            for (const key of keys) { const c = (window.mockChains[key.split('#')[0]] || []).find((x) => x.name === node); if (c) Object.assign(c.values, values); }
+            return keys;
+        },
+        nodeTypes: async () => window.mockTypes,
+        templateFrom: async ({ key, name }) => {
+            const ch = window.mockChains[key.split('#')[0]] || [];
+            const t = { name, layers: 0, nodes: ch.map((c) => ({ name: c.name.replace('TAPost_', ''), type: c.id })), preview: null, time: Date.now() };
+            window.mockTemplates.unshift(t);
+            const l = store.find((x) => x.key === key); if (l) l.values.effect = name;
+            return { name, nodes: t.nodes };
+        },
+        effects: async () => clone(window.mockTemplates),
+        applyEffect: async ({ keys, name }) => {
+            for (const key of keys) {
+                const uid = key.split('#')[0];
+                const t = name && window.mockTemplates.find((x) => x.name === name);
+                window.mockChains[uid] = t ? t.nodes.map((n) => ({ name: 'TAPost_' + n.name, id: n.type, label: n.type.split('.').pop(), bypass: false, values: { Size: 0.5, Gain: 1, ColorRed: 1, ColorGreen: 0.8, ColorBlue: 0.2, ColorAlpha: 1, Mode: 0, Blend: 1 } })) : [];
+                const l = store.find((x) => x.uid === uid); if (l) l.values.effect = name || '';
+            }
+            return keys;
+        },
+        copyEffect: async ({ from, to }) => {
+            const a = from.split('#')[0], b = to.split('#')[0];
+            window.mockChains[b] = clone(window.mockChains[a] || []);
+            const src = store.find((x) => x.uid === a), dst = store.find((x) => x.uid === b);
+            if (dst) dst.values.effect = (src && src.values.effect) || '';
+            return true;
+        },
+        deleteEffect: async ({ name }) => { window.mockTemplates = window.mockTemplates.filter((t) => t.name !== name); return true; },
         titlesFrame: async ({ uids, max }) => { window.mockTitleRenders = (window.mockTitleRenders || 0) + 1; return 'data:image/jpeg;base64,' + render(max || 960, uids).data; },
         // A stand-in "footage" frame: a sky-to-ground gradient with a horizon.
         reference: async ({ frame }) => {

@@ -54,6 +54,19 @@ function keyFrames() {
     return [...s].sort((a, b) => a - b);
 }
 
+// A new title made from `from` gets its effect too (Effects page), if it
+// has one. The new title stays even if the effect cannot be put on.
+async function carryEffect(from, layer) {
+    const name = from && from.values.effect;
+    if (!name) return;
+    try {
+        await App.call('copyEffect', { from: from.key, to: layer.key });
+        layer.values = await App.call('read', { key: layer.key });
+    } catch (e) {
+        App.status('The new title is in, but not its effect "' + name + '": ' + e.message, true);
+    }
+}
+
 async function addText() {
     if (!App.info) await App.refreshInfo();
     const ref = App.selectedLayers()[0];
@@ -72,14 +85,16 @@ async function addText() {
     App.status('Adding a title…');
     try {
         const layer = await App.call('add', { start, length, fromTrack, values });
+        await carryEffect(ref, layer);
         App.layers.push(layer);
         App.selected = new Set([layer.key]);
         App.frame = Math.max(App.frame, layer.start);
         if (!App.describedLive) await App.describe(layer.key);
         App.gen++;
-        App.status('Added a title on V' + layer.track);
+        App.status('Added a title on V' + layer.track + (layer.values.effect ? ', with "' + layer.values.effect + '"' : ''));
         App.emit('layers'); App.emit('selection'); App.emit('frame');
-        Inspector.focusText();
+        // Straight into typing its text, on the stage.
+        Stage.editText(layer);
     } catch (e) { App.status(e.message, true); }
 }
 
@@ -92,6 +107,7 @@ async function duplicate() {
     try {
         for (const l of sel) {
             const layer = await App.call('add', { start: l.start, length: l.end - l.start, fromTrack: track, values: App.copyValues(l) });
+            await carryEffect(l, layer);
             added.push(layer);
             track = layer.track + 1;
         }
@@ -156,6 +172,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     Timebar.init();
     Inspector.init();
     Quick.init();
+    Fx.init();
     Side.init();
     App.on('layers', renderLayers);
     App.on('selection', renderLayers);

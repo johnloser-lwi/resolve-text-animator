@@ -542,9 +542,35 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   Every button sets ordinary Text Animator controls, so the Inspector shows
   what changed. Fade off makes each unit pop on fully opaque (Typewriter uses
   that).
+- **Effects** (the right column's third page) puts Fusion nodes after the
+  selected titles, between the title's group and MediaOut, as a stack:
+  - *+ Add Node* picks from every node Fusion has (built-ins, Fuses,
+    ResolveFX and other OpenFX), searchable by name or category; it goes at
+    the end of each selected title's stack.
+  - Drag a node to reorder, the eye to bypass it, x to remove it; click it
+    for its controls (from the node itself, Fusion's common ones under
+    More). Controls edit every selected title with that node; the panel's
+    Undo takes a whole drag back.
+  - *Save as Template…* keeps the stack with its settings and a preview.
+    Templates also come from nodes copied in Fusion (*Paste Nodes*). Click a
+    template to put it on the selected titles (it replaces their stack),
+    hover for its preview, x to delete it (Undo on the spot); *Remove
+    Effect* clears the stack. *+ Text* and *Duplicate* carry the effect over.
+  Nodes are added, rewired and removed in the live comp, one small step at
+  a time (`lib/ta.js`, `effects`), each a single Resolve undo step; the
+  title's group is never touched. (Importing an edited copy of a title's
+  comp leaves the Edit page inspector empty for that title until the
+  project is reopened, and taking the group apart live crashed Resolve.)
+  Controls are read and set only for ordinary settings, never image or mask
+  inputs. An effect that an older version put inside the group is moved out
+  after it the first time it is changed; reopen the project once to bring
+  back that title's Edit page inspector. Templates live in
+  `~/Library/Application Support/Text Animator Layout/effects`.
 - **The inspector** has every Text Animator control on the plugin's own tabs.
   An edit applies to every selected layer; a control whose layers disagree
-  is marked with a dot. *Character Styling* styles a run of characters: drag
+  is marked with a dot. Every colour has a hex field beside its picker: paste
+  or type `#FFC83D`, `FFC83D` or `#FC3` (`#RRGGBBAA` sets the opacity too).
+  *Character Styling* styles a run of characters: drag
   across them in its preview, then set size, colour, font, style, tracking or
   baseline.
 - **The curve editor** (Easing, on Anim In and Anim Out) draws the stage's
