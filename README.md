@@ -709,13 +709,26 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   tracks; **Track ↑ / ↓** move it. Titles are inserted past the end of the
   timeline and then moved into place, so nothing on the timeline ripples, and
   your In/Out marks and playhead are put back.
+- **Stack** turns titles that follow one another (captions made into titles,
+  say) into layers on top of each other: in timeline order, each keeps its
+  start and runs to where the last one ends, the first on its own track and
+  each after it on the next free track above. Then lay them out together, by
+  hand or with *Apply to Selected* below. Undo puts them back. A title only
+  gets as long as the generator length it was made with (an hour for titles
+  the panel makes).
 - **Save Layout… / Place Layout…** save the selected layers (look, animation,
   position, timing and stacking) and place them again at any frame, on any
   timeline. Saving also records the layers coming in, each rendered alone on
   black, as a short preview: in the Place Layout picker, hovering a layout
   plays it, × deletes it on the spot (Undo brings it back until the picker
   closes), double-click or Enter places it so that its first animation starts at
-  Resolve's playhead. Layouts are JSON files in `~/Library/Application Support/Text
+  Resolve's playhead. **Apply to Selected** gives titles already on the
+  timeline a layout instead: its layers and the selected titles pair up in
+  the panel's layer order (top track first, then the earlier clip), and each
+  title takes its layer's look, position and animation but keeps its own text
+  and its place on the timeline. A one-layer layout styles only the first
+  title; a four-layer layout on three titles leaves its fourth layer out.
+  Layouts are JSON files in `~/Library/Application Support/Text
   Animator Layout/layouts` (`%APPDATA%\Text Animator Layout\layouts` on
   Windows).
 - **Keep on Top** (top right) keeps the panel's window above Resolve's.

@@ -4,6 +4,14 @@
 // others on black) as a short preview. The picker lists every layout with
 // its last frame; hovering one plays its preview, × deletes it on the spot
 // (Undo brings it back while the picker is open).
+//
+// Apply to Selected gives titles already on the timeline a layout's look,
+// position and animation instead of placing new ones. Its layers and the
+// selected titles pair up in the panel's layer order (top track first, then
+// the earlier clip): a one-layer layout styles the first title only, and a
+// four-layer one applied to three titles leaves its fourth layer out. Each
+// title keeps its own text (and so its character styling) and its place on
+// the timeline.
 /* global App, $ */
 const Layouts = {
     open: false,
@@ -60,6 +68,7 @@ const Layouts = {
         $('picker').classList.remove('hidden');
         $('pickClose').onclick = () => this.close();
         $('pickPlace').onclick = () => this.place(this.selected);
+        $('pickApply').onclick = () => this.apply(this.selected);
         $('picker').onclick = (e) => { if (e.target.id === 'picker') this.close(); };
         this.keys = (e) => {
             if (!this.open) return;
@@ -101,6 +110,7 @@ const Layouts = {
         if (!this.list.length) {
             box.innerHTML = '<div class="empty">No layouts yet.<br>Select some layers and press <b>Save Layout…</b></div>';
             $('pickPlace').disabled = true;
+            $('pickApply').disabled = true;
             return;
         }
         for (const l of this.list) {
@@ -151,6 +161,12 @@ const Layouts = {
             box.appendChild(row);
         }
         $('pickPlace').disabled = !this.selected;
+        const n = App.selectedLayers().length;
+        const apply = $('pickApply');
+        apply.disabled = !this.selected || !n;
+        apply.textContent = n ? 'Apply to ' + n + ' Selected' : 'Apply to Selected';
+        apply.title = n ? 'Give the selected titles this layout\'s look, position and animation, layer by layer (top track first); each keeps its text and its place on the timeline'
+            : 'Select titles first to give them a layout\'s look, position and animation';
     },
 
     // The big preview: the focused layout's entrance, looping, holding on its
@@ -176,6 +192,32 @@ const Layouts = {
             this.anim = setTimeout(tick, last ? 900 : dt);
         };
         tick();
+    },
+
+    // The panel's layer order, for both sides of Apply to Selected.
+    order(a, b) { return b.track - a.track || a.start - b.start; },
+
+    async apply(name) {
+        const sel = App.selectedLayers().sort(this.order);
+        if (!name || !sel.length) return;
+        this.close();
+        let layout;
+        try { layout = await App.call('readLayout', { name }); } catch (e) { App.status(e.message, true); return; }
+        const layers = [...layout.layers].sort((a, b) => b.relTrack - a.relTrack || a.relStart - b.relStart);
+        const pairs = Math.min(layers.length, sel.length);
+        const perKey = {};
+        for (let i = 0; i < pairs; i++) {
+            const v = Object.assign({}, layers[i].values);
+            // The title's own words stay, and the styling that belongs to them.
+            delete v.textString;
+            delete v.textStyles;
+            perKey[sel[i].key] = v;
+        }
+        await App.edit(null, { perKey, label: 'Apply layout "' + name + '"' });
+        const left = [];
+        if (layers.length > pairs) left.push('its last ' + (layers.length - pairs === 1 ? 'layer was' : (layers.length - pairs) + ' layers were') + ' left out');
+        if (sel.length > pairs) left.push((sel.length - pairs) + ' title' + (sel.length - pairs > 1 ? 's' : '') + ' had no layer to match and ' + (sel.length - pairs > 1 ? 'were' : 'was') + ' left as ' + (sel.length - pairs > 1 ? 'they were' : 'it was'));
+        App.status('Applied "' + name + '" to ' + pairs + ' title' + (pairs > 1 ? 's' : '') + (left.length ? ' (' + left.join('; ') + ')' : ''));
     },
 
     async place(name) {

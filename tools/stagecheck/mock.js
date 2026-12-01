@@ -36,6 +36,9 @@
         return { data: canvas.toDataURL('image/jpeg', 0.9).split(',')[1], width: canvas.width, height: canvas.height };
     }
     const clone = (x) => JSON.parse(JSON.stringify(x));
+    function mockFree(track, start, end, ignore) {
+        return !store.some((x) => x.track === track && !(ignore instanceof Set ? ignore.has(x.uid) : x.uid === ignore) && x.start < end && x.end > start);
+    }
     // A preview like the panel's: the words rising and fading in, on black.
     function mockPreview(n, words) {
         const c = document.createElement('canvas');
@@ -175,7 +178,27 @@
             x.fillStyle = '#20242c'; x.fillRect(420, 120, 120, 100);
             return { frame: frame ?? window.mockPlayhead, data: c.toDataURL('image/jpeg', 0.85) };
         },
-        move: async () => true, length: async () => true,
+        // Clip edits on the in-memory timeline, refusing overlaps as Resolve's do.
+        move: async ({ uid, start, track }) => {
+            const l = store.find((x) => x.uid === uid), len = l.end - l.start;
+            const ns = start ?? l.start, nt = track ?? l.track;
+            if (!mockFree(nt, ns, ns + len, uid)) throw new Error('V' + nt + ' is taken there.');
+            l.start = ns; l.end = ns + len; l.track = nt; return true;
+        },
+        length: async ({ uid, length }) => {
+            const l = store.find((x) => x.uid === uid);
+            if (length > l.end - l.start && !mockFree(l.track, l.end, l.start + length, uid)) throw new Error('Something is in the way on V' + l.track + '.');
+            l.end = l.start + length; return true;
+        },
+        stack: async ({ uids }) => {
+            const spans = uids.map((u) => store.find((x) => x.uid === u)).sort((a, b) => a.start - b.start || a.track - b.track);
+            const end = Math.max(...spans.map((s) => s.end));
+            const mine = new Set(uids), targets = [];
+            spans.forEach((s, i) => { let t = i ? targets[i - 1] + 1 : s.track; while (!mockFree(t, s.start, end, mine)) t++; targets.push(t); });
+            spans.forEach((s, i) => { s.track = targets[i]; s.end = end; });
+            window.mockStacked = spans.map((s) => [s.uid, s.track, s.start, s.end]);
+            return true;
+        },
         trimStart: async ({ uid, start }) => { const l = store.find((x) => x.uid === uid); l.start = start; window.mockTrim = { uid, start, end: l.end }; return true; }, remove: async () => true, playhead: async () => true,
         add: async () => { throw new Error('not in the mock'); },
         layouts: async () => layouts.filter((l) => !l.trashed).map(({ name, layers, length, fps, preview }) => ({ name, layers, length, fps, preview: !!preview })),
@@ -183,7 +206,7 @@
         saveLayout: async ({ name, layout, preview }) => {
             const n = name.trim();
             const i = layouts.findIndex((l) => l.name === n);
-            const entry = { name: n, layers: layout.layers.length, length: Math.max(...layout.layers.map((x) => x.relStart + x.length)), fps: 24, preview: preview ? mockPreview(preview.frames.length) : null };
+            const entry = { name: n, layout, layers: layout.layers.length, length: Math.max(...layout.layers.map((x) => x.relStart + x.length)), fps: 24, preview: preview ? mockPreview(preview.frames.length) : null };
             if (i >= 0) layouts[i] = entry; else layouts.unshift(entry);
             window.lastSavedPreview = preview;
             return n;
@@ -191,5 +214,12 @@
         deleteLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = true; return true; },
         restoreLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = false; return true; },
         placeLayout: async ({ name }) => { window.lastPlaced = name; return []; },
+        readLayout: async ({ name }) => {
+            const l = layouts.find((x) => x.name === name);
+            if (l && l.layout) return clone(l.layout);
+            // The canned ones: n layers, each a step higher and a colour of its own.
+            const n = l ? l.layers : 1;
+            return { version: 1, fps: 24, layers: Array.from({ length: n }, (_, i) => ({ relTrack: n - 1 - i, relStart: 0, length: 96, values: { textString: 'Layout ' + i, textSize: 0.08 + i * 0.02, textColorRed: 1, textColorGreen: 0.3 * i, textColorBlue: 0.2, textCenter: [0.5, 0.3 + i * 0.2] } })) };
+        },
     };
 })();

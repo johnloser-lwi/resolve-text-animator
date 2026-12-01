@@ -133,6 +133,19 @@ async function changeTrack(dir) {
     });
 }
 
+// Stack: titles one after another (captions, say) become layers one above
+// the other, each from its own start to the last one's end, ready to be laid
+// out together (Apply to Selected in Place Layout…).
+async function stack() {
+    const uids = [...new Set(App.selectedLayers().map((l) => l.uid))];
+    if (uids.length < 2) { App.status('Select two titles or more to stack them'); return; }
+    let ok = false;
+    await App.clipEdit('Stack', uids, async () => {
+        try { await App.call('stack', { uids }); ok = true; } catch (e) { App.status(e.message, true); }
+    });
+    if (ok) App.status('Stacked ' + uids.length + ' titles, each to the end of the last (Undo puts them back)');
+}
+
 async function del() {
     const sel = App.selectedLayers();
     const uids = [...new Set(sel.map((l) => l.uid))];
@@ -218,6 +231,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('dupe').onclick = duplicate;
     $('trackUp').onclick = () => changeTrack(1);
     $('trackDown').onclick = () => changeTrack(-1);
+    $('stack').onclick = () => stack();
     $('del').onclick = del;
     $('saveLayout').onclick = () => Layouts.save();
     $('placeLayout').onclick = () => Layouts.pick();

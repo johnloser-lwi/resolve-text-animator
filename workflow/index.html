@@ -23,6 +23,7 @@
     <button id="dupe" title="Copy the selected layers onto free tracks">Duplicate</button>
     <button id="trackUp" title="Move the selected layers up a track">Track ↑</button>
     <button id="trackDown" title="Move the selected layers down a track">Track ↓</button>
+    <button id="stack" title="Stack the selected titles: in timeline order, each keeps its start and runs to the last one's end, one track above the other">Stack</button>
     <button id="del" title="Delete the selected titles from the timeline">Delete</button>
   </div>
   <div class="cluster">
@@ -115,7 +116,10 @@
       <div class="pside">
         <div class="pstage"><img id="pickImg" alt=""><div id="pickEmpty" class="dim">No preview</div></div>
         <div id="pickInfo" class="dim"></div>
-        <button id="pickPlace" class="primary">Place</button>
+        <div class="pbtns">
+          <button id="pickApply" title="Give the selected titles this layout's look, position and animation, layer by layer; each keeps its text and its place on the timeline">Apply to Selected</button>
+          <button id="pickPlace" class="primary">Place</button>
+        </div>
       </div>
     </div>
   </div>

@@ -88,6 +88,7 @@ handle('frame', ({ frame, max }) => timeline.frame(frame, max));
 handle('bounds', ({ uid, frame }) => timeline.bounds(uid, frame));
 handle('move', ({ uid, start, track }) => timeline.move(uid, start, track));
 handle('length', ({ uid, length }) => resize(uid, null, length));
+handle('stack', ({ uids }) => timeline.stack(uids));
 handle('trimStart', ({ uid, start }) => resize(uid, start, null));
 handle('remove', ({ uids }) => timeline.remove(uids));
 handle('playhead', ({ frame }) => timeline.setPlayhead(frame));
@@ -208,6 +209,8 @@ handle('layouts', () => {
     }
     return out.sort((a, b) => b.time - a.time);
 });
+
+handle('readLayout', ({ name }) => JSON.parse(fs.readFileSync(layoutFile(name), 'utf8')));
 
 handle('layoutPreview', ({ name }) => {
     try { return JSON.parse(fs.readFileSync(previewFile(name), 'utf8')); } catch { return null; }

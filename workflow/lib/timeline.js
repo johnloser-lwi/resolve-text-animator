@@ -336,9 +336,13 @@ class Timeline {
         return spans;
     }
 
+    // ignoreUid: one clip's uid, or a Set of them, that does not count.
     async trackFree(tl, track, start, end, ignoreUid) {
         for (const it of listOf(await tl.GetItemListInTrack('video', track))) {
-            if (ignoreUid && await it.GetUniqueId() === ignoreUid) continue;
+            if (ignoreUid) {
+                const id = await it.GetUniqueId();
+                if (ignoreUid instanceof Set ? ignoreUid.has(id) : id === ignoreUid) continue;
+            }
             const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
             if (s < end && e > start) return false;
         }
@@ -482,6 +486,39 @@ class Timeline {
         const ok = await it.SetPosition({ trackIndex: nt, startFrame: ns });
         if (!ok) throw new Error('Resolve refused the move.');
         return true;
+    }
+
+    // Stacks clips: in timeline order, each keeps its start and runs to where
+    // the last one ends, the first on its own track (or the next one up that
+    // is free) and each after it on the next free track above. Nothing moves
+    // until every clip is known to have the room to get that long.
+    async stack(uids) {
+        const { tl } = await this.ctx();
+        const spans = [];
+        for (const uid of uids) spans.push(Object.assign({ uid }, await this.span(uid)));
+        if (spans.length < 2) throw new Error('Select two titles or more to stack them.');
+        spans.sort((a, b) => a.start - b.start || a.track - b.track);
+        const end = Math.max(...spans.map((s) => s.end));
+        const short = spans.filter((s) => end - s.end > s.right);
+        if (short.length) {
+            throw new Error('Resolve lets a script lengthen a title only up to the generator length it was made with, and ' +
+                short.length + ' of these ' + (short.length > 1 ? 'are' : 'is') + ' too short to reach the end. Titles the panel makes have an hour of room.');
+        }
+        const mine = new Set(uids);
+        const count = Number(await tl.GetTrackCount('video'));
+        // Resolve answers a track past the top with an error, not an empty list.
+        const free = async (t, s) => t > count || this.trackFree(tl, t, s, end, mine);
+        const targets = [];
+        for (let i = 0; i < spans.length; i++) {
+            let t = i ? Math.max(targets[i - 1] + 1, 1) : spans[0].track;
+            while (!(await free(t, spans[i].start))) t++;
+            targets.push(t);
+        }
+        while (Number(await tl.GetTrackCount('video')) < Math.max(...targets)) await tl.AddTrack('video');
+        // The highest first, so each lands on a track the others have left.
+        for (let i = spans.length - 1; i >= 0; i--) if (targets[i] !== spans[i].track) await this.move(spans[i].uid, null, targets[i]);
+        for (let i = spans.length - 1; i >= 0; i--) if (spans[i].end !== end) await this.setLength(spans[i].uid, end - spans[i].start);
+        return spans.map((s, i) => ({ uid: s.uid, track: targets[i], start: s.start, end }));
     }
 
     // Changes a clip's length from its end.

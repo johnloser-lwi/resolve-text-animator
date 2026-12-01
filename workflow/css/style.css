@@ -175,7 +175,9 @@ select { width: 100%; }
 #pickImg:not([src]) { visibility: hidden; }
 #pickEmpty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 #pickInfo { line-height: 1.5; }
-#pickPlace { align-self: flex-end; margin-top: auto; padding: 6px 18px; }
+#picker .pbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; }
+#pickPlace, #pickApply { padding: 6px 18px; }
+#pickApply:disabled { opacity: .45; }
 
 /* The stage's Overlays and Guides menus */
 .popover { position: fixed; z-index: 50; background: #232327; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; min-width: 220px; box-shadow: 0 6px 24px rgba(0,0,0,0.5); }

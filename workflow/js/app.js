@@ -301,8 +301,19 @@ const App = {
             return (da < 0 ? a.start : -a.start) - (db < 0 ? b.start : -b.start);
         });
         const failed = [];
+        // Clips getting shorter shrink where they are first, so the room they
+        // took is free before anything moves (undoing Stack: each layer is
+        // as long as the stack until it is cut back).
+        let shrank = false;
         for (const t of list) {
             const l = cur(t.uid);
+            if (t.end - t.start >= l.end - l.start) continue;
+            try { await this.call('length', { uid: t.uid, length: t.end - t.start }); shrank = true; } catch (err) { failed.push(this.label(l) + ': ' + err.message); }
+        }
+        if (shrank) await this.reload();
+        for (const t of list) {
+            const l = cur(t.uid);
+            if (!l) continue;
             try {
                 if (t.end - t.start === l.end - l.start) {
                     if (t.start !== l.start || t.track !== l.track) await this.call('move', { uid: t.uid, start: t.start, track: t.track });
