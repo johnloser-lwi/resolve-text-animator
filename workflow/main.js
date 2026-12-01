@@ -89,6 +89,7 @@ handle('bounds', ({ uid, frame }) => timeline.bounds(uid, frame));
 handle('move', ({ uid, start, track }) => timeline.move(uid, start, track));
 handle('length', ({ uid, length }) => resize(uid, null, length));
 handle('stack', ({ uids }) => timeline.stack(uids));
+handle('subtitles', () => timeline.subtitles());
 handle('trimStart', ({ uid, start }) => resize(uid, start, null));
 handle('remove', ({ uids }) => timeline.remove(uids));
 handle('playhead', ({ frame }) => timeline.setPlayhead(frame));

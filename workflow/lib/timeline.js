@@ -521,6 +521,55 @@ class Timeline {
         return spans.map((s, i) => ({ uid: s.uid, track: targets[i], start: s.start, end }));
     }
 
+    // The subtitles to upgrade into titles: those selected in the timeline,
+    // else those on enabled subtitle tracks that overlap the In/Out marks
+    // (frames from the timeline's start; either mark alone runs to that end
+    // of the timeline). Each is { uid, start, end, text }, in timeline order,
+    // with `track` the lowest video track from V2 up that is free under all
+    // of them, so they land on one track. `from` says which it used.
+    async subtitles() {
+        const { tl } = await this.ctx();
+        const read = async (it) => ({
+            uid: await it.GetUniqueId(),
+            start: Number(await it.GetStart()),
+            end: Number(await it.GetEnd()),
+            // A line break in a subtitle is U+2028.
+            text: String((await it.GetName()) || '').replace(/\r\n|[\u2028\u2029\r]/g, '\n'),
+        });
+        let from = 'selection';
+        let subs = [];
+        for (const it of listOf(await tl.GetSelectedClips())) {
+            const [type] = listOf(await it.GetTrackTypeAndIndex());
+            if (type === 'subtitle') subs.push(await read(it));
+        }
+        if (!subs.length) {
+            from = 'marks';
+            const m = (await tl.GetMarkInOut()) || {};
+            const mv = (m.video && (m.video.in !== undefined || m.video.out !== undefined)) ? m.video : (m.audio || {});
+            if (mv.in === undefined && mv.out === undefined) return { from: 'none', subs: [] };
+            const t0 = Number(await tl.GetStartFrame());
+            const lo = mv.in !== undefined ? t0 + Number(mv.in) : -Infinity;
+            const hi = mv.out !== undefined ? t0 + Number(mv.out) + 1 : Infinity;   // Out is the last frame in
+            const n = Number(await tl.GetTrackCount('subtitle'));
+            for (let t = 1; t <= n; t++) {
+                if (!(await tl.GetIsTrackEnabled('subtitle', t))) continue;
+                for (const it of listOf(await tl.GetItemListInTrack('subtitle', t))) {
+                    const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+                    if (s < hi && e > lo) subs.push(await read(it));
+                }
+            }
+        }
+        subs = subs.filter((x) => x.end > x.start).sort((a, b) => a.start - b.start);
+        const count = Number(await tl.GetTrackCount('video'));
+        let track = 2;
+        for (; track <= count; track++) {
+            let ok = true;
+            for (const x of subs) if (!(await this.trackFree(tl, track, x.start, x.end))) { ok = false; break; }
+            if (ok) break;
+        }
+        return { from, subs, track };
+    }
+
     // Changes a clip's length from its end.
     async setLength(uid, length) {
         const { tl } = await this.ctx();

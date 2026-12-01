@@ -194,6 +194,18 @@ const Layouts = {
         tick();
     },
 
+    // What a layout layer gives a title that keeps its own words: everything
+    // but the text and the character styling that belongs to that text.
+    styleOf(layer) {
+        const v = Object.assign({}, layer.values);
+        delete v.textString;
+        delete v.textStyles;
+        return v;
+    },
+
+    // A layout's layers in the panel's layer order (top track first).
+    ordered(layout) { return [...layout.layers].sort((a, b) => b.relTrack - a.relTrack || a.relStart - b.relStart); },
+
     // The panel's layer order, for both sides of Apply to Selected.
     order(a, b) { return b.track - a.track || a.start - b.start; },
 
@@ -203,16 +215,10 @@ const Layouts = {
         this.close();
         let layout;
         try { layout = await App.call('readLayout', { name }); } catch (e) { App.status(e.message, true); return; }
-        const layers = [...layout.layers].sort((a, b) => b.relTrack - a.relTrack || a.relStart - b.relStart);
+        const layers = this.ordered(layout);
         const pairs = Math.min(layers.length, sel.length);
         const perKey = {};
-        for (let i = 0; i < pairs; i++) {
-            const v = Object.assign({}, layers[i].values);
-            // The title's own words stay, and the styling that belongs to them.
-            delete v.textString;
-            delete v.textStyles;
-            perKey[sel[i].key] = v;
-        }
+        for (let i = 0; i < pairs; i++) perKey[sel[i].key] = this.styleOf(layers[i]);
         await App.edit(null, { perKey, label: 'Apply layout "' + name + '"' });
         const left = [];
         if (layers.length > pairs) left.push('its last ' + (layers.length - pairs === 1 ? 'layer was' : (layers.length - pairs) + ' layers were') + ' left out');

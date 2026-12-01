@@ -214,6 +214,7 @@
         deleteLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = true; return true; },
         restoreLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = false; return true; },
         placeLayout: async ({ name }) => { window.lastPlaced = name; return []; },
+        subtitles: async () => window.mockSubtitles || { from: 'none', subs: [], track: 2 },
         readLayout: async ({ name }) => {
             const l = layouts.find((x) => x.name === name);
             if (l && l.layout) return clone(l.layout);

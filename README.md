@@ -709,6 +709,17 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   tracks; **Track ↑ / ↓** move it. Titles are inserted past the end of the
   timeline and then moved into place, so nothing on the timeline ripples, and
   your In/Out marks and playhead are put back.
+- **Upgrade Subtitles** turns subtitles into Text Animator titles with the
+  same text (line breaks included) and timing, all on one free video track
+  from V2 up: the subtitles selected in Resolve's timeline, or, with none
+  selected, every subtitle on an enabled subtitle track that overlaps the In
+  and Out marks. It first asks for the look: a saved layout (its top layer,
+  for a layout of several) or the plugin's plain one, and offers the last
+  choice first next time. Animation timing is in frames, so a layout made for
+  a long clip may not finish coming in on a short caption: save one from a
+  caption-length title for this. The subtitles are left as they are (turn their track off, or
+  delete them, once the titles look right). The new titles are loaded and
+  selected, ready for Stack or a layout.
 - **Stack** turns titles that follow one another (captions made into titles,
   say) into layers on top of each other: in timeline order, each keeps its
   start and runs to where the last one ends, the first on its own track and

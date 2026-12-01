@@ -133,6 +133,54 @@ async function changeTrack(dir) {
     });
 }
 
+// Upgrade Subtitles: each subtitle selected in Resolve's timeline (or, with
+// none selected, each one between the In and Out marks) becomes a Text
+// Animator title with its text and timing, all on one free video track,
+// styled like a saved layout (its top layer) or plain. The
+// subtitles stay as they are. The new titles are loaded and selected, ready
+// for Stack or a layout.
+async function upgradeSubtitles() {
+    let found;
+    try { found = await App.call('subtitles'); } catch (e) { App.status(e.message, true); return; }
+    if (!found.subs.length) {
+        App.status(found.from === 'marks' ? 'No subtitles between the In and Out marks (on enabled subtitle tracks)'
+            : 'Select subtitles in Resolve\'s timeline, or mark In and Out around them, to upgrade them', true);
+        return;
+    }
+    // The look: a saved layout's (its top layer's, for one of several), or
+    // the plugin's own. The last choice is offered first next time.
+    const PLAIN = 'Plain (the plugin\'s default look)';
+    let layouts = [];
+    try { layouts = await App.call('layouts'); } catch { /* none */ }
+    const label = (l) => l.name + (l.layers > 1 ? '  ·  its top layer, of ' + l.layers : '');
+    let last = null;
+    try { last = localStorage.getItem('ta.upgradeLayout'); } catch { /* per-viewer */ }
+    const lastL = layouts.find((l) => l.name === last);
+    const n = found.subs.length;
+    const pick = await App.dialog('Upgrade ' + n + ' subtitle' + (n > 1 ? 's' : '') + (found.from === 'marks' ? ' between In and Out' : '') + ': style the titles like', {
+        kind: 'list', items: [PLAIN, ...layouts.map(label)], value: lastL ? label(lastL) : last === '' ? PLAIN : (layouts[0] ? label(layouts[0]) : PLAIN),
+    });
+    if (!pick) return;
+    const chosen = layouts.find((l) => label(l) === pick) || null;
+    try { localStorage.setItem('ta.upgradeLayout', chosen ? chosen.name : ''); } catch { /* per-viewer */ }
+    let style = {};
+    if (chosen) {
+        try { style = Layouts.styleOf(Layouts.ordered(await App.call('readLayout', { name: chosen.name }))[0]); } catch (e) { App.status(e.message, true); return; }
+    }
+    const made = [], failed = [];
+    for (const [i, x] of found.subs.entries()) {
+        App.status('Upgrading subtitle ' + (i + 1) + ' of ' + found.subs.length + '…');
+        try {
+            const layer = await App.call('add', { start: x.start, length: x.end - x.start, fromTrack: found.track, values: Object.assign({}, style, { textString: x.text }) });
+            made.push(layer.uid);
+        } catch (e) { failed.push('"' + x.text.split('\n')[0] + '": ' + e.message); }
+    }
+    if (made.length) await App.load('uids', made);
+    const what = made.length + ' subtitle' + (made.length === 1 ? '' : 's') + (found.from === 'marks' ? ' between In and Out' : '') + (chosen ? ' in the style of "' + chosen.name + '"' : '');
+    if (failed.length) App.status('Upgraded ' + what + '; not ' + failed.join('; '), true);
+    else App.status('Upgraded ' + what + ' to ' + (made.length === 1 ? 'a title' : 'titles') + ' on V' + found.track + ' (the subtitles are still there)');
+}
+
 // Stack: titles one after another (captions, say) become layers one above
 // the other, each from its own start to the last one's end, ready to be laid
 // out together (Apply to Selected in Place Layout…).
@@ -232,6 +280,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('trackUp').onclick = () => changeTrack(1);
     $('trackDown').onclick = () => changeTrack(-1);
     $('stack').onclick = () => stack();
+    $('upgradeSubs').onclick = () => upgradeSubtitles();
     $('del').onclick = del;
     $('saveLayout').onclick = () => Layouts.save();
     $('placeLayout').onclick = () => Layouts.pick();

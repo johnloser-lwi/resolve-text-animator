@@ -377,6 +377,7 @@ const App = {
                     const d = document.createElement('div');
                     d.className = 'item';
                     d.textContent = it;
+                    if (it === value) d.classList.add('on');
                     d.onclick = () => { value = it; for (const c of body.children) c.classList.toggle('on', c === d); };
                     d.ondblclick = () => { value = it; done(true); };
                     body.appendChild(d);
