@@ -85,6 +85,7 @@ const isLayer = (uid) => String(uid || '').includes('#');
 handle('page', () => timeline.page());
 handle('fusionLayout', ({ clip, groups } = {}) => timeline.fusionLayout(clip, groups));
 handle('fusionWatch', () => timeline.fusionWatch());
+handle('fusionPreview', ({ clip, groups }) => timeline.fusionPreview(clip, groups));
 handle('fusionCreate', () => timeline.fusionCreate(DATA_DIR));
 handle('fusionClipId', async () => { const c = await timeline.fusionClip(); return c ? c.uid : null; });
 handle('clipFrame', ({ uid, frame, max }) => timeline.clipFrame(uid, frame, max));
@@ -538,6 +539,27 @@ handle('templateFrom', async ({ key, name, frame }) => {
     return { name: n, nodes: t.nodes };
 });
 
+// A clip left showing a layout alone (Layout only) puts out the comp again
+// when the panel quits.
+// It has to run while the bridge to Resolve is still up: before the window
+// goes (closing it is how the panel quits), with every quit held until it is
+// done -- the window's going sends a second quit, which must not slip through
+// to will-quit's CleanUp.
+let resetState = 'idle';   // 'idle' | 'running' | 'done'
+function resetPreview() {
+    if (resetState !== 'idle' || !timeline.previewing) return null;
+    resetState = 'running';
+    const clip = timeline.previewing;
+    return Promise.race([timeline.fusionPreview(clip, null), new Promise((r) => setTimeout(r, 2500))])
+        .catch((err) => log('preview reset', String(err)))
+        .finally(() => { resetState = 'done'; });
+}
+app.on('before-quit', (e) => {
+    if (resetState === 'running') { e.preventDefault(); return; }
+    const p = resetPreview();
+    if (p) { e.preventDefault(); p.then(() => app.quit()); }
+});
+
 function createWindow() {
     mainWindow = new BrowserWindow({
         width: 1440,
@@ -549,7 +571,13 @@ function createWindow() {
         webPreferences: { preload: path.join(__dirname, 'preload.js') },
     });
     mainWindow.setMenu(null);
-    mainWindow.on('close', () => app.quit());
+    mainWindow.on('close', (e) => {
+        // Layout only left on: put the comp back first, then close.
+        if (resetState === 'running') { e.preventDefault(); return; }
+        const p = resetPreview();
+        if (p) { e.preventDefault(); p.then(() => app.quit()); return; }
+        app.quit();
+    });
     mainWindow.loadFile('index.html');
     mainWindow.webContents.on('console-message', (_e, level, message, line, source) => {
         if (level >= 2) log('window:', message, source + ':' + line);

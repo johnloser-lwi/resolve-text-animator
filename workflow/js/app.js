@@ -68,7 +68,7 @@ const App = {
         try {
             await this.refreshInfo();
             const r = await this.call('fusionLayout', { groups });
-            this.layout = r.clip ? { clip: r.clip, group: r.group, groups: r.groups || [] } : null;
+            this.layout = r.clip ? { clip: r.clip, group: r.group, groups: r.groups || [], preview: r.preview || null } : null;
             document.body.dataset.layout = r.group ? 'yes' : 'none';
             const cb = $('fusionCreate');
             if (cb) cb.textContent = r.group ? '+ New Layout' : 'Create Text Animator Layout';

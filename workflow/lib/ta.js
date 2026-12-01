@@ -327,7 +327,12 @@ local function make(id, existing)
     if not t then error("The layout has no node " .. tostring(existing) .. " to wire in.") end
     return t
   end
-  local t = comp:AddTool(id, -32768, -32768)
+  -- Real coordinates, beside MediaOut: AddTool at -32768, -32768 adds as from
+  -- the toolbar, splicing the node in after whatever is selected.
+  local x, y = 0, 0
+  local fv = comp.CurrentFrame and comp.CurrentFrame.FlowView
+  if fv and outs[1] then local p = fv:GetPosTable(outs[1]); if p then x, y = p[1] - 1, p[2] + 1 end end
+  local t = comp:AddTool(id, x, y)
   if not t then error("Fusion could not make a " .. tostring(id) .. " node. Is that Fuse or plugin installed?") end
   return t
 end

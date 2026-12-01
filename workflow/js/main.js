@@ -304,6 +304,81 @@ function syncPull() {
     }
 }
 
+// Layout only (Fusion page): the clip puts out the loaded layouts alone,
+// stacked as the panel stacks them, through the TA_Preview switch
+// (lib/layoutgroup.js preview), so the stage shows them whatever the comp
+// does after them. Follows the layouts loaded; put back to the comp on
+// unticking, on leaving the Fusion page, and when the panel quits (main.js).
+const LayoutOnly = { on: false, clip: null, groups: [] };
+function initLayoutOnly() {
+    // Never what the window last showed: the comp says (App.on('layers') below).
+    $('layoutOnly').checked = false;
+    $('layoutOnly').onchange = () => setLayoutOnly($('layoutOnly').checked);
+    App.on('layers', () => {
+        // The clip may already be showing layouts alone (left on when the
+        // panel last closed, or switched in Fusion): show it ticked, so
+        // unticking puts the comp back.
+        const pv = App.page === 'fusion' && App.layout && App.layout.preview;
+        const clip = App.layout && App.layout.clip ? App.layout.clip.uid : null;
+        if (pv && pv.layout && !LayoutOnly.on) {
+            Object.assign(LayoutOnly, { on: true, clip, groups: pv.layouts || [] });
+            $('layoutOnly').checked = true;
+        } else if (pv && !pv.layout && LayoutOnly.on && LayoutOnly.clip === clip) {
+            Object.assign(LayoutOnly, { on: false, clip: null, groups: [] });
+            $('layoutOnly').checked = false;
+            App.banner('');
+        }
+        // On: show what is loaded now.
+        if (LayoutOnly.on && App.page === 'fusion') setLayoutOnly(true);
+    });
+    App.on('page', () => { if (App.page !== 'fusion' && LayoutOnly.on) setLayoutOnly(false); });
+}
+function layoutOnlyBanner() {
+    if (!LayoutOnly.on) return;
+    const gs = LayoutOnly.groups;
+    App.banner('Layout only: ' + (gs.length > 1 ? 'the layouts ' + gs.map((g) => '"' + g + '"').join(' and ') + ' are' : '"' + gs[0] + '" is') +
+        ' all this clip puts out (Edit page and renders too) until you untick Layout only.');
+}
+// The loaded layouts, bottom first (as the panel stacks them: A under B).
+function loadedLayouts() {
+    return App.layout && App.layout.groups && App.layout.groups.length ? App.layout.groups.slice() : (App.layout && App.layout.group ? [App.layout.group] : []);
+}
+let layoutOnlyBusy = false;
+async function setLayoutOnly(on) {
+    if (layoutOnlyBusy) return;
+    layoutOnlyBusy = true;
+    const clip = App.layout && App.layout.clip ? App.layout.clip.uid : null;
+    let changed = false;
+    try {
+        if (on) {
+            const groups = loadedLayouts();
+            if (!clip || !groups.length) { $('layoutOnly').checked = false; App.status('No layout to show alone', true); return; }
+            if (!(LayoutOnly.on && LayoutOnly.clip === clip && LayoutOnly.groups.join('|') === groups.join('|') && LayoutOnly.wired)) {
+                // Another clip was showing layouts alone: it puts out its comp again.
+                if (LayoutOnly.on && LayoutOnly.clip && LayoutOnly.clip !== clip) await App.call('fusionPreview', { clip: LayoutOnly.clip, groups: null }).catch(() => {});
+                await App.call('fusionPreview', { clip, groups });
+                Object.assign(LayoutOnly, { on: true, clip, groups, wired: true });
+                changed = true;
+            }
+            $('layoutOnly').checked = true;
+            layoutOnlyBanner();
+        } else {
+            if (LayoutOnly.clip) await App.call('fusionPreview', { clip: LayoutOnly.clip, groups: null });
+            Object.assign(LayoutOnly, { on: false, clip: null, groups: [], wired: false });
+            $('layoutOnly').checked = false;
+            App.banner('');
+            changed = true;
+        }
+    } catch (e) {
+        App.status(e.message, true);
+        $('layoutOnly').checked = LayoutOnly.on;
+    } finally {
+        layoutOnlyBusy = false;
+    }
+    // The clip's output changed: every frame the stage kept is stale.
+    if (changed) { App.gen++; App.emit('frame'); }
+}
+
 // The menu bar: a click opens a menu (and, with one open, hovering moves to
 // the next); choosing an item, clicking elsewhere or Escape closes it. Items
 // that need a selection are greyed out without one.
@@ -434,6 +509,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('endToHead').onclick = () => Timebar.alignToFrame('end');
     $('toResolve').onclick = () => App.call('playhead', { frame: App.frame }).catch((e) => App.status(e.message, true));
     initSync();
+    initLayoutOnly();
 
     // C held (see the keydown below): the playhead follows the pointer.
     window.addEventListener('keyup', (e) => { if (e.key === 'c' || e.key === 'C') Timebar.skim(false); });

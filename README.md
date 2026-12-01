@@ -806,6 +806,19 @@ only there, and each page keeps its own Undo.
   Duplicate, Delete and Apply to Selected all work on layers as on titles.
   A layer's box comes from the plugin: the panel changes the hidden
   *layoutMeasure*, the plugin lays the text out and answers in *layoutBox*.
+- **Layout only** (beside the transport, Fusion page) shows the loaded
+  layouts alone on the stage, whatever the comp does after them (nodes that
+  move, mask or hide the text). It puts a Switch called **TA_Preview** in
+  front of MediaOut: input 0 the comp as it was, input 1 the layouts, stacked
+  as the panel stacks them by a MultiMerge called **TA_PreviewMerge** (the
+  first layout its background); both nodes are orange. It follows the
+  layouts loaded: select another in the node view and the merge is rewired. Frames come from Resolve as ever
+  (about 10 ms at 960 px), so it plays in real time. While it is on, the
+  clip's real output is the layout alone (on the Edit page and in renders
+  too), and a banner says so; unticking, leaving the Fusion page or closing
+  the panel switches back to the comp. A panel that opens on a clip whose
+  switch was left on a layout shows Layout only ticked, so unticking puts the
+  comp back.
 - **Effects** work as on titles, with a choice at the top of the Effects tab:
   *Selected Layers* puts a stack on each selected layer (between its node and
   the merge, in its row of the group), *Whole Layout* puts one stack after the

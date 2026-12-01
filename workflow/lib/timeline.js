@@ -709,6 +709,11 @@ class Timeline {
         if (!clip) return { clip: null, group: null, groups: [], layers: [] };
         const { comp, ...c } = clip;
         if (!comp) return { clip: c, group: null, groups: [], layers: [], noComp: true };
+        // Is the clip showing a layout alone (Layout only, left on)? Then it is
+        // ours to put back.
+        let preview = { exists: false, layout: false };
+        try { preview = await layoutgroup.previewState(comp); } catch { /* no switch */ }
+        if (preview.layout) this.previewing = c.uid;
         let groups;
         if (wants === '*') groups = await layoutgroup.findAll(comp, null);
         else if (wants && wants.length) groups = await layoutgroup.findAll(comp, wants);
@@ -716,7 +721,7 @@ class Timeline {
             const sel = await layoutgroup.selectedLayouts(comp);
             groups = await layoutgroup.findAll(comp, sel.length ? sel : null);
         }
-        if (!groups.length) return { clip: c, group: null, groups: [], layers: [] };
+        if (!groups.length) return { clip: c, group: null, groups: [], layers: [], preview };
         const toTl = (cf) => cf + c.start - c.leftOffset;
         const layers = [];
         let base = 0;
@@ -738,7 +743,7 @@ class Timeline {
             base += Math.max(1, list.length);
         }
         layers.sort((a, b) => b.track - a.track);
-        return { clip: c, group: groups[0].group, groups: groups.map((g) => g.group), layers };
+        return { clip: c, group: groups[0].group, groups: groups.map((g) => g.group), layers, preview };
     }
 
     // Which layouts are selected in the Fusion page's node view, and its clip.
@@ -844,6 +849,15 @@ class Timeline {
         void tracks;
         await layoutgroup.setOrder(await this.comp(r.clip.uid), r.group, bottomUp, 'Text Animator Layout: stack');
         return all.map((l) => ({ uid: l.uid, start: l.start, end }));
+    }
+
+    // The clip's output: a layout alone (group) or the comp (null); see
+    // layoutgroup.preview. Remembered so it can be put back.
+    // groups: the layouts to show, bottom first; null: the comp.
+    async fusionPreview(clipUid, groups) {
+        const r = await layoutgroup.preview(await this.comp(clipUid), groups);
+        if (groups && groups.length) this.previewing = clipUid; else if (this.previewing === clipUid) this.previewing = null;
+        return r;
     }
 
     async fusionEnable(uid, on) {

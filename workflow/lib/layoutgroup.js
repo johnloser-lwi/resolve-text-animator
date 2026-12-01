@@ -380,6 +380,12 @@ local g = comp:FindTool(ARGS.name)
 local out = ARGS.out and comp:FindTool(ARGS.out)
 if not out then return "loose" end
 local inp = out:FindMainInput(1)
+-- With the preview switch in front of MediaOut, the comp is its input 0.
+local pre = comp:FindTool("${PREVIEW}")
+local co0 = inp and inp:GetConnectedOutput()
+if pre and co0 and co0:GetTool().Name == pre.Name then
+  for _, i in pairs(pre:GetInputList()) do if i:GetAttrs().INPS_ID == "Input0" then inp = i end end
+end
 local co = inp and inp:GetConnectedOutput()
 comp:StartUndo("Text Animator Layout: wire in")
 if co then
@@ -387,9 +393,9 @@ if co then
   m:SetAttrs({ TOOLS_Name = "TAL_Over" })
   m:ConnectInput("Background", co:GetTool())
   m:ConnectInput("Foreground", g)
-  out:ConnectInput("Input", m)
+  inp:ConnectTo(m:FindMainOutput(1))
 else
-  out:ConnectInput("Input", g)
+  inp:ConnectTo(g:FindMainOutput(1))
 end
 comp:EndUndo(true)
 return "wired"`, { name, out: info.out, x: info.x, y: info.y });
@@ -612,6 +618,86 @@ async function freeNodeNames(comp, bases) {
     });
 }
 
+// TA_Preview: a Switch before MediaOut choosing what the clip puts out --
+// input 0 the comp as it was ("Comp"), input 1 a layout alone. The panel's
+// stage renders the clip's output, so with the switch on the layout it shows
+// the layout as laid out, whatever the comp does after it. group: the layout
+// to show (made on first use, wired in front of MediaOut); null: back to
+// the comp. Returns 'layout' or 'comp'.
+const PREVIEW = 'TA_Preview', PREVIEW_MERGE = 'TA_PreviewMerge';
+// groups: the layouts to show, bottom first (null or []: the comp). They are
+// stacked by a MultiMerge of their own, TA_PreviewMerge (the first as its
+// background, the others as its layers), which feeds the switch's input 1.
+async function preview(comp, groups) {
+    if (typeof groups === 'string') groups = [groups];
+    groups = (groups || []).filter(Boolean);
+    return runLua(comp, LUA_FIND + `
+local function input(t, id)
+  for _, inp in pairs(t:GetInputList()) do if inp:GetAttrs().INPS_ID == id then return inp end end
+  return nil
+end
+local mo
+for _, t in pairs(comp:GetToolList(false, "MediaOut")) do mo = t; break end
+if not mo then error("This comp has no MediaOut.") end
+local want = ARGS.groups or {}
+local sw = comp:FindTool("${PREVIEW}")
+if not sw and #want == 0 then return "comp" end
+for _, n in ipairs(want) do if not comp:FindTool(n) then error("No layout " .. tostring(n)) end end
+local fv = comp.CurrentFrame and comp.CurrentFrame.FlowView
+comp:StartUndo(#want > 0 and "Text Animator Layout: preview the layout" or "Text Animator Layout: preview the comp")
+-- The panel's own nodes, in its orange.
+local function orange(t) t.TileColor = { R = 0.91, G = 0.455, B = 0.231 } end
+-- Where MediaOut is: new nodes go beside it. (Real coordinates: AddTool at
+-- -32768, -32768 adds as from the toolbar, which splices the node in after
+-- whatever is selected and breaks the user's links.)
+local mx, my = 0, 0
+if fv then local p = fv:GetPosTable(mo); if p then mx, my = p[1], p[2] end end
+if not sw then
+  local co = mo:FindMainInput(1):GetConnectedOutput()
+  sw = comp:AddTool("Switch", mx, my - 1)
+  sw:SetAttrs({ TOOLS_Name = "${PREVIEW}" })
+  if co then input(sw, "Input0"):ConnectTo(co) end
+  mo:FindMainInput(1):ConnectTo(sw:FindMainOutput(1))
+  sw:SetInput("Name0", "Comp")
+end
+orange(sw)
+if #want > 0 then
+  -- The layouts stacked: the first the background, each next one above it.
+  local m = comp:FindTool("${PREVIEW_MERGE}")
+  if not m then
+    local sx, sy = mx, my - 1
+    if fv then local p = fv:GetPosTable(sw); if p then sx, sy = p[1], p[2] end end
+    m = comp:AddTool("MultiMerge", sx - 1, sy - 1)
+    m:SetAttrs({ TOOLS_Name = "${PREVIEW_MERGE}" })
+  end
+  orange(m)
+  for _, inp in pairs(m:GetInputList()) do
+    local id = inp:GetAttrs().INPS_ID
+    if id == "Background" or (id and id:match("^Layer%d+%.Foreground$")) then inp:ConnectTo(nil) end
+  end
+  input(m, "Background"):ConnectTo(comp:FindTool(want[1]):FindMainOutput(1))
+  for i = 2, #want do m:ConnectInput("Layer" .. (i - 1) .. ".Foreground", comp:FindTool(want[i])) end
+  input(sw, "Input1"):ConnectTo(m:FindMainOutput(1))
+  sw:SetInput("Name1", table.concat(want, ", "))
+  sw:SetInput("Source", 1)
+else
+  sw:SetInput("Source", 0)
+end
+comp:EndUndo(true)
+return #want > 0 and "layout" or "comp"`, { groups });
+}
+
+// What TA_Preview is doing: { exists, layout: the layout it shows, or null }.
+async function previewState(comp) {
+    return runLua(comp, `
+local sw = comp:FindTool("${PREVIEW}")
+if not sw then return { exists = false, layout = false } end
+local on = sw:GetInput("Source") == 1
+return { exists = true, layout = on and (sw:GetInput("Name1") or false) or false }`).then((r) => Object.assign(r, {
+        layouts: r.layout ? String(r.layout).split(',').map((x) => x.trim()).filter(Boolean) : [],
+    }));
+}
+
 // A name for a new layer node, free in the comp.
 async function freeNames(comp, n) {
     const names = await runLua(comp, `local r = {} for _, t in pairs(comp:GetToolList(false)) do r[#r + 1] = t.Name end return r`);
@@ -621,4 +707,4 @@ async function freeNames(comp, n) {
     return out;
 }
 
-module.exports = { PREFIX, FAR, find, findAll, selectedLayouts, box, setRanges, setOrder, setPass, create, rebuild, freeNames, freeNodeNames, blockOf, dropLayerInputs, setPos };
+module.exports = { PREFIX, PREVIEW, PREVIEW_MERGE, FAR, find, findAll, selectedLayouts, preview, previewState, box, setRanges, setOrder, setPass, create, rebuild, freeNames, freeNodeNames, blockOf, dropLayerInputs, setPos };
