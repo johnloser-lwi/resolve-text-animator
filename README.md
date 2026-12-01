@@ -554,9 +554,12 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   line, Esc drops it. Drag a corner handle to scale the selection, text
   size and spacing together, from the opposite corner (Alt: from the centre);
   its edges snap to the other layers' borders and centres, the frame's centre
-  and the safe areas, and to 100% (Cmd scales freely). The align and
-  distribute buttons work on the
-  selection, or on the frame with *To frame* (or one layer).
+  and the safe areas, and to 100% (Cmd scales freely). The align buttons
+  line the selected layers up *To selection* (with each other), *To frame*
+  (each with the frame) or *As group* (the selection's box with the frame,
+  every layer moved by the same amount, so they keep their places relative
+  to each other); one layer always lines up with the frame. Distribute
+  spaces the selection out between its outermost layers.
 - **Overlays** (the stage toolbar's *Overlays* menu) are built-in grids to
   lay out against, not editable, any number at once, each in its colour:
   *Rule of thirds*, *Centre lines*, *Title & action safe*, and the safe zones
@@ -587,7 +590,7 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   top flips between it and the Inspector) does the common things in a click,
   for every selected layer, as one undo step each:
   - *Arrange*: align left, centre, right, top, middle, bottom, and distribute
-    across or up and down, to the selection or the frame.
+    across or up and down, to the selection, to the frame, or as a group.
   - *Looks*: eight ready entrances (Fade Up, Word Rise, Char Pop, Drop In,
     Slide In, Blur In, Spring Up, Typewriter), each with the exit reversing
     it; hover a tile to see it move. A look replaces the whole animation --

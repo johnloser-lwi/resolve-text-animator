@@ -547,12 +547,14 @@ const Stage = {
         const sel = App.selectedLayers();
         if (!sel.length) return;
         const boxes = sel.map((l) => ({ l, b: this.box(l) }));
-        const toFrame = sel.length === 1 || $('toFrame').checked;
-        let ref = { x1: 0, y1: 0, x2: 1, y2: 1 };
-        if (!toFrame) {
-            ref = boxes.reduce((u, { b }) => ({ x1: Math.min(u.x1, b.x1), x2: Math.max(u.x2, b.x2), y1: Math.min(u.y1, b.y1), y2: Math.max(u.y2, b.y2) }),
-                { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity });
-        }
+        // With each other (the selection's box), each with the frame, or as
+        // a group: the selection's box with the frame, every layer moved by
+        // the same amount. One layer always lines up with the frame.
+        const mode = sel.length === 1 ? 'frame' : App.alignMode();
+        const frame = { x1: 0, y1: 0, x2: 1, y2: 1 };
+        const union = boxes.reduce((u, { b }) => ({ x1: Math.min(u.x1, b.x1), x2: Math.max(u.x2, b.x2), y1: Math.min(u.y1, b.y1), y2: Math.max(u.y2, b.y2) }),
+            { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity });
+        const ref = mode === 'sel' ? union : frame;
         const moves = new Map();
         if (how === 'dh' || how === 'dv') {
             if (sel.length < 3) { App.status('Distributing needs three or more layers'); return; }
@@ -568,7 +570,8 @@ const Stage = {
                 at += (h ? b.x2 - b.x1 : b.y2 - b.y1) + gap;
             }
         } else {
-            for (const { l, b } of boxes) {
+            for (const { l, b: own } of boxes) {
+                const b = mode === 'group' ? union : own;
                 const d = {
                     left: [ref.x1 - b.x1, 0], right: [ref.x2 - b.x2, 0], hcenter: [(ref.x1 + ref.x2 - b.x1 - b.x2) / 2, 0],
                     top: [0, ref.y1 - b.y1], bottom: [0, ref.y2 - b.y2], vcenter: [0, (ref.y1 + ref.y2 - b.y1 - b.y2) / 2],

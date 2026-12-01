@@ -308,6 +308,9 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('upgradeSubs').onclick = () => upgradeSubtitles();
     for (const b of document.querySelectorAll('[data-split]')) b.onclick = () => Split.run(b.dataset.split);
     initMenus();
+    try { const m = localStorage.getItem('ta.alignMode'); if (m) $('alignMode').value = m; } catch { /* per-viewer */ }
+    App.emit('alignMode');
+    $('alignMode').onchange = () => App.setAlignMode($('alignMode').value);
     $('del').onclick = del;
     $('saveLayout').onclick = () => Layouts.save();
     $('placeLayout').onclick = () => Layouts.pick();

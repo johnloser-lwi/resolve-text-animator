@@ -213,7 +213,7 @@
             App.on('values', () => this.update());
             App.on('layers', () => this.update());
             App.on('frame', () => this.updateSeq());
-            $('toFrame').addEventListener('change', () => this.update());
+            App.on('alignMode', () => this.update());
         },
 
         sel() { return App.selectedLayers(); },
@@ -237,10 +237,11 @@
             const arr = h('div', 'qsec');
             arr.appendChild(h('div', 'qhead', 'Arrange'));
             const rel = h('div', 'qseg qrel');
-            this.relBtns = [['sel', 'To Selection', 'Line the layers up with each other'], ['frame', 'To Frame', 'Line each layer up with the frame']].map(([id, label, title]) => {
+            this.relBtns = [['sel', 'To Selection', 'Line the layers up with each other'], ['frame', 'To Frame', 'Line each layer up with the frame'],
+                ['group', 'As Group', 'Line the layers up with the frame all together, as one: they keep their places relative to each other']].map(([id, label, title]) => {
                 const x = h('button', null, label);
                 x.title = title;
-                x.onclick = () => { $('toFrame').checked = id === 'frame'; this.update(); };
+                x.onclick = () => App.setAlignMode(id);
                 rel.appendChild(x);
                 return [id, x];
             });
@@ -504,8 +505,8 @@
             this.box.classList.toggle('qempty', !v);
             this.note.textContent = !s.length ? 'Select layers to arrange and animate them.' : s.length === 1 ? App.label(s[0]) : s.length + ' layers: a button sets them all';
             // One layer always lines up with the frame; distributing needs three.
-            const toFrame = s.length === 1 || $('toFrame').checked;
-            for (const [id, x] of this.relBtns) { x.classList.toggle('on', (id === 'frame') === toFrame); x.disabled = s.length === 1; }
+            const mode = s.length === 1 ? 'frame' : App.alignMode();
+            for (const [id, x] of this.relBtns) { x.classList.toggle('on', id === mode); x.disabled = s.length === 1; }
             for (const [how, x] of this.alignBtns) x.disabled = (how === 'dh' || how === 'dv') && s.length < 3;
             this.updateSeq();
             this.updateCounter();

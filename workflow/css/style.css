@@ -51,6 +51,11 @@ main { flex: 1; display: flex; min-height: 0; }
 #center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #tools { display: flex; gap: 14px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 #tools button { min-width: 28px; padding: 3px 6px; }
+/* A cluster wraps to the next row as a whole; its controls never squeeze. */
+#tools .cluster { flex-wrap: nowrap; flex: none; }
+#tools .cluster > * { flex: none; white-space: nowrap; }
+#tools select { width: auto; }
+#alignMode { margin-left: 4px; }
 #stageWrap { flex: 1; position: relative; background: #0d0d0e; min-height: 200px; overflow: hidden; }
 #frameImg, #refImg, #overlay { position: absolute; left: 0; top: 0; }
 /* The reference sits over the render and lightens it ("screen"), and only

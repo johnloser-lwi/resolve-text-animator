@@ -70,7 +70,7 @@
 
   <section id="center">
     <div id="tools">
-      <div class="cluster" title="Align the selected layers (to the frame when one is selected)">
+      <div class="cluster" title="Align the selected layers: with each other, each with the frame, or all together as one with the frame (one layer always lines up with the frame)">
         <button data-align="left" title="Align left">⇤</button>
         <button data-align="hcenter" title="Align centres horizontally">↔</button>
         <button data-align="right" title="Align right">⇥</button>
@@ -79,9 +79,13 @@
         <button data-align="bottom" title="Align bottom">⤓</button>
         <button data-align="dh" title="Distribute horizontally">⋯</button>
         <button data-align="dv" title="Distribute vertically">⋮</button>
+        <select id="alignMode" title="What the align buttons line the selected layers up with">
+          <option value="sel">To selection</option>
+          <option value="frame">To frame</option>
+          <option value="group">As group</option>
+        </select>
       </div>
       <div class="cluster">
-        <label class="check"><input type="checkbox" id="toFrame"> To frame</label>
         <label class="check"><input type="checkbox" id="snap" checked> Snap</label>
         <button id="overlayBtn" title="Grids and short-form safe zones to lay out against (any number at once)">Overlays ▾</button>
         <button id="guideBtn" title="Rulers and your own guides">Guides ▾</button>

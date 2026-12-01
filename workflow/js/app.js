@@ -13,10 +13,10 @@ const App = {
     busy: 0,
     showFootage: true,   // off: the stage shows the titles alone, no footage
     fontPending: 0,
-    listeners: { layers: [], selection: [], values: [], frame: [], reference: [], node: [] },
+    listeners: { layers: [], selection: [], values: [], frame: [], reference: [], node: [], alignMode: [] },
 
-    on(what, fn) { this.listeners[what].push(fn); },
-    emit(what) { for (const fn of this.listeners[what]) { try { fn(); } catch (e) { console.error(e); } } },
+    on(what, fn) { (this.listeners[what] = this.listeners[what] || []).push(fn); },
+    emit(what) { for (const fn of this.listeners[what] || []) { try { fn(); } catch (e) { console.error(e); } } },
 
     status(msg, isErr) {
         const el = $('status');
@@ -45,6 +45,14 @@ const App = {
         await this.reload();
         const lost = before - this.layers.length;
         if (lost > 0) this.status(lost + ' title' + (lost > 1 ? 's were' : ' was') + ' removed in Resolve, so ' + (lost > 1 ? 'they have' : 'it has') + ' left the panel');
+    },
+
+    // What the align buttons line layers up with: 'sel', 'frame' or 'group'.
+    alignMode() { const v = $('alignMode').value; return ['sel', 'frame', 'group'].includes(v) ? v : 'sel'; },
+    setAlignMode(v) {
+        $('alignMode').value = v;
+        try { localStorage.setItem('ta.alignMode', v); } catch { /* per-viewer */ }
+        this.emit('alignMode');
     },
 
     layer(key) { return this.layers.find((l) => l.key === key); },
