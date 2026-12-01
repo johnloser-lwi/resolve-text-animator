@@ -1,6 +1,7 @@
 // Sound for the panel's playback: the audio clips under the playing range,
 // played from their media files at the right place, in step with the frames.
-// Raw files: no Fairlight effects, clip volume, fades or retiming. Any file
+// Raw files: no Fairlight effects, clip volume or fades; a retimed clip plays
+// at its speed (pitch kept). Any file
 // the panel cannot play (an offline drive, a codec Chromium lacks) is left
 // out and said so.
 /* global App, $ */
@@ -46,7 +47,10 @@ const Sound = {
         this.stop();
         for (const c of this.clips) {
             const go = (from) => {
-                c.el.currentTime = c.sourceTime + (from - c.start) / fps;
+                const rate = c.rate || 1;
+                c.el.playbackRate = rate;
+                c.el.preservesPitch = true;
+                c.el.currentTime = c.sourceTime + (from - c.start) / fps * rate;
                 c.el.play().catch(() => {});
             };
             if (f >= c.start && f < c.end) go(f);

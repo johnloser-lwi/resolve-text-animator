@@ -707,9 +707,10 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   Layout puts a layout's first animation. Space plays from the panel's frame
   (at full speed once a frame has been rendered). With *Sound* on, the audio
   clips under the titles play too, from their media files (no Fairlight
-  effects, clip volume or retiming); the sound is then the clock, so a frame
-  Resolve is too slow to render is skipped rather than letting the picture
-  fall behind.
+  effects or clip volume; a sped-up or slowed clip plays at its speed); the
+  sound is then the clock, so a frame Resolve is too slow to render is
+  skipped rather than letting the picture fall behind. Timecode follows the
+  timeline: drop-frame (`;`) on a 29.97 or 59.94 timeline with drop frame on.
 - The editing commands sit in a menu bar beside **+ Text**: **Title**
   (Upgrade Subtitles…, Duplicate, Split, Delete), **Arrange** (Track ↑ / ↓,
   Stack) and **Layout** (Save Layout…, Place Layout…). A command that needs a

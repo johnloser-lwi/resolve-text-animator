@@ -22,17 +22,33 @@ function parseFps(s) {
     return Number.isFinite(n) && n > 0 ? n : 24;
 }
 
-// Non-drop timecode; drop-frame timelines are rounded to their nominal rate.
-function tcToFrame(tc, fps) {
-    const m = /^(\d+)[:;](\d+)[:;](\d+)[:;](\d+)$/.exec(String(tc || '').trim());
+// Timecode <-> timeline frame. Drop-frame timecode (29.97 and 59.94 with
+// drop frame on; Resolve writes it with ';' before the frames) skips frame
+// numbers 0 and 1 (0-3 at 59.94) at the start of every minute but each tenth:
+// counted without that, 01:00:00;00 would be frame 108000, not 107892, and an
+// hour in the panel would sit four seconds from Resolve.
+function dropOf(fps, drop) {
+    return drop && Math.abs(fps - Math.round(fps)) > 0.001 ? Math.round(Math.round(fps) / 15) : 0;
+}
+function tcToFrame(tc, fps, drop) {
+    const m = /^(\d+)[:;](\d+)[:;](\d+)([:;])(\d+)$/.exec(String(tc || '').trim());
     if (!m) return null;
     const r = Math.round(fps);
-    return ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * r + +m[4];
+    const d = dropOf(fps, drop ?? m[4] === ';');
+    const mins = +m[1] * 60 + +m[2];
+    return ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * r + +m[5] - d * (mins - Math.floor(mins / 10));
 }
-function frameToTc(f, fps) {
+function frameToTc(f, fps, drop) {
     const r = Math.round(fps);
+    const d = dropOf(fps, drop);
+    if (d) {
+        const per10 = r * 600 - d * 9, perMin = r * 60 - d;
+        const tens = Math.floor(f / per10), rem = f % per10;
+        f += d * 9 * tens + (rem > d ? d * Math.floor((rem - d) / perMin) : 0);
+    }
     const fr = f % r, s = Math.floor(f / r) % 60, mi = Math.floor(f / (r * 60)) % 60, h = Math.floor(f / (r * 3600));
-    return [h, mi, s, fr].map((x) => String(x).padStart(2, '0')).join(':');
+    const p = (x) => String(x).padStart(2, '0');
+    return p(h) + ':' + p(mi) + ':' + p(s) + (d ? ';' : ':') + p(fr);
 }
 
 class Timeline {
@@ -52,6 +68,13 @@ class Timeline {
         return { resolve, project, tl };
     }
 
+    // The timeline's frame rate and whether its timecode drops frames.
+    async rate(tl) {
+        if (!tl) ({ tl } = await this.ctx());
+        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
+        return { fps, drop: String(await tl.GetSetting('timelineDropFrameTimecode')) === '1' };
+    }
+
     async info() {
         const { project, tl } = await this.ctx();
         const fps = parseFps(await tl.GetSetting('timelineFrameRate') || await project.GetSetting('timelineFrameRate'));
@@ -61,6 +84,7 @@ class Timeline {
             name: await tl.GetName(),
             uid: await tl.GetUniqueId(),
             fps,
+            drop: (await this.rate(tl)).drop,
             start,
             end: Number(await tl.GetEndFrame()),
             width: Number(await tl.GetSetting('timelineResolutionWidth')) || 1920,
@@ -340,9 +364,13 @@ class Timeline {
 
     // The audio clips under [from, to): their media files and where in them
     // each clip starts, so the panel can play the sound alongside its frames.
-    // Raw files only: no Fairlight effects, clip volume or retiming.
+    // Raw files only: no Fairlight effects or clip volume. A clip's place in
+    // its file is its source frame over the file's rate (GetSourceStartTime
+    // counts from the file's start timecode, hours into a camera file), and a
+    // sped-up or slowed clip plays at its speed: source span over timeline span.
     async audioClips(from, to) {
         const { tl } = await this.ctx();
+        const { fps } = await this.rate(tl);
         const out = [];
         const n = Number(await tl.GetTrackCount('audio'));
         for (let t = 1; t <= n; t++) {
@@ -354,7 +382,17 @@ class Timeline {
                 if (!mpi) continue;
                 const file = await mpi.GetClipProperty('File Path');
                 if (!file) continue;
-                out.push({ track: t, file, start: s, end: e, sourceTime: Number(await it.GetSourceStartTime()) || 0 });
+                const mfps = parseFps(await mpi.GetClipProperty('FPS')) || fps;
+                const sf = await it.GetSourceStartFrame(), ef = await it.GetSourceEndFrame();
+                let sourceTime, rate = 1;
+                if (sf != null && ef != null && Number.isFinite(Number(sf))) {
+                    sourceTime = Number(sf) / mfps;
+                    if (e > s) rate = ((Number(ef) - Number(sf)) / mfps) / ((e - s) / fps);
+                } else {
+                    sourceTime = Number(await it.GetSourceStartTime()) || 0;
+                }
+                if (!(rate > 0.0625)) continue;     // a freeze frame: no sound
+                out.push({ track: t, file, start: s, end: e, sourceTime, rate: Math.min(16, rate) });
             }
         }
         return out;
@@ -924,12 +962,12 @@ class Timeline {
         const { resolve, tl } = await this.ctx();
         const page = await this.page();
         if (page === 'fusion') { await this.fusionGuard(clipUid); return fn(); }
-        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
+        const { fps, drop } = await this.rate(tl);
         let tcBefore = null;
         try { tcBefore = await tl.GetCurrentTimecode(); } catch { /* none */ }
         const it = await this.item(clipUid);
         const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
-        try { await tl.SetCurrentTimecode(frameToTc(Math.min(e - 1, s + 1), fps)); } catch { /* try anyway */ }
+        try { await tl.SetCurrentTimecode(frameToTc(Math.min(e - 1, s + 1), fps, drop)); } catch { /* try anyway */ }
         await resolve.OpenPage('fusion');
         try {
             let shown = null;
@@ -1043,7 +1081,7 @@ class Timeline {
     // through its clip.
     async headFrame(tl, fps) {
         try {
-            return tcToFrame(await tl.GetCurrentTimecode(), fps);
+            return tcToFrame(await tl.GetCurrentTimecode(), fps);   // (';' says drop frame)
         } catch (e) {
             const it = await tl.GetCurrentVideoItem();
             if (!it || !Number(await it.GetFusionCompCount())) return null;
@@ -1061,9 +1099,9 @@ class Timeline {
 
     async setPlayhead(f) {
         const { tl } = await this.ctx();
-        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
+        const { fps, drop } = await this.rate(tl);
         try {
-            return await tl.SetCurrentTimecode(frameToTc(f, fps));
+            return await tl.SetCurrentTimecode(frameToTc(f, fps, drop));
         } catch (e) {
             // The Fusion page: move the shown comp's current frame instead.
             const it = await tl.GetCurrentVideoItem();
@@ -1080,10 +1118,10 @@ class Timeline {
     async refreshViewer() {
         const { tl } = await this.ctx();
         const tc = await tl.GetCurrentTimecode();
-        const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
-        const f = tcToFrame(tc, fps);
+        const { fps, drop } = await this.rate(tl);
+        const f = tcToFrame(tc, fps, drop);
         const away = f + 1 < Number(await tl.GetEndFrame()) ? f + 1 : f - 1;
-        await tl.SetCurrentTimecode(frameToTc(away, fps));
+        await tl.SetCurrentTimecode(frameToTc(away, fps, drop));
         await new Promise((r) => setTimeout(r, 40));
         await tl.SetCurrentTimecode(tc);
     }

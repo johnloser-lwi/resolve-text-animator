@@ -163,10 +163,20 @@ const App = {
     rangeStart() { return this.layers.length ? Math.min(...this.layers.map((l) => l.start)) : (this.info ? this.info.start : 0); },
     rangeEnd() { return this.layers.length ? Math.max(...this.layers.map((l) => l.end)) : (this.info ? this.info.end : 1); },
 
+    // A timeline frame as Resolve shows it: drop-frame timecode (';') on a
+    // 29.97 or 59.94 timeline with drop frame on, as lib/timeline.js counts it.
     tc(f) {
-        const fps = Math.round(this.info ? this.info.fps : 24);
+        const rate = this.info ? this.info.fps : 24;
+        const fps = Math.round(rate);
+        const d = this.info && this.info.drop && Math.abs(rate - fps) > 0.001 ? Math.round(fps / 15) : 0;
+        if (d && f >= 0) {
+            const per10 = fps * 600 - d * 9, perMin = fps * 60 - d;
+            const tens = Math.floor(f / per10), rem = f % per10;
+            f += d * 9 * tens + (rem > d ? d * Math.floor((rem - d) / perMin) : 0);
+        }
         const fr = ((f % fps) + fps) % fps, s = Math.floor(f / fps) % 60, m = Math.floor(f / (fps * 60)) % 60, h = Math.floor(f / (fps * 3600));
-        return [h, m, s, fr].map((x) => String(x).padStart(2, '0')).join(':');
+        const p = (x) => String(x).padStart(2, '0');
+        return p(h) + ':' + p(m) + ':' + p(s) + (d ? ';' : ':') + p(fr);
     },
 
     label(l) {
