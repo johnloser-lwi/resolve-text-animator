@@ -203,7 +203,10 @@ lines from the layout. Show Detection's numbers, Manual Order, Merge At, Split
 Before, links and the Sequence all work on these characters the same way they do
 on a detected title.
 
-Fonts are the ones installed on the machine. The project stores the font's
+Fonts are the ones installed on the machine, plus the Adobe Fonts activated in
+Creative Cloud (which it keeps in its own folder, not a font folder). The list
+is read when Resolve starts, so a font installed or activated later needs a
+restart. The project stores the font's
 **name**, not its place in the list, so it opens with the right font wherever
 that font is installed. Size, Tracking, offsets and padding are fractions of the
 frame or of the font size, so a title looks the same at 1080p, 4K and in proxy.

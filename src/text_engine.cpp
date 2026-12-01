@@ -186,11 +186,21 @@ std::vector<std::string> fontDirectories() {
   dirs.push_back((win.empty() ? std::string("C:\\Windows") : win) + "\\Fonts");
   const std::string local = env("LOCALAPPDATA");
   if (!local.empty()) dirs.push_back(local + "\\Microsoft\\Windows\\Fonts");
+  // Adobe Fonts activated from Creative Cloud: plain font files, no
+  // extension, kept here rather than installed.
+  const std::string roaming = env("APPDATA");
+  if (!roaming.empty()) dirs.push_back(roaming + "\\Adobe\\CoreSync\\plugins\\livetype\\r");
 #elif defined(__APPLE__)
   dirs.push_back("/System/Library/Fonts");
   dirs.push_back("/Library/Fonts");
   const std::string home = env("HOME");
-  if (!home.empty()) dirs.push_back(home + "/Library/Fonts");
+  if (!home.empty()) {
+    dirs.push_back(home + "/Library/Fonts");
+    // Adobe Fonts activated from Creative Cloud: hidden .otf files that the
+    // Creative Cloud app hands to the system itself, never installed in a
+    // font folder. (.e holds encrypted copies, .t previews; neither is used.)
+    dirs.push_back(home + "/Library/Application Support/Adobe/CoreSync/plugins/livetype/.r");
+  }
 #else
   dirs.push_back("/usr/share/fonts");
   dirs.push_back("/usr/local/share/fonts");
@@ -207,6 +217,15 @@ bool isRegularStyle(const std::string& style) {
   const std::string s = lower(style);
   return s == "regular" || s == "roman" || s == "book" || s == "normal" || s == "plain" ||
          s == "standard";
+}
+
+// TrueType, OpenType (CFF), Apple 'true' or a collection.
+bool hasFontSignature(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
+  std::vector<unsigned char> b;
+  if (!f || !readAt(f, 0, b, 4)) return false;
+  const uint32_t tag = be32(&b[0]);
+  return tag == 0x00010000u || tag == 0x4F54544Fu || tag == 0x74727565u || tag == 0x74746366u;
 }
 
 std::vector<FontFace> scanAll() {
@@ -229,7 +248,13 @@ std::vector<FontFace> scanAll() {
         std::error_code fe;
         if (!it->is_regular_file(fe)) continue;
         const std::string ext = lower(it->path().extension().string());
-        if (ext != ".ttf" && ext != ".otf" && ext != ".ttc" && ext != ".otc") continue;
+        if (ext.empty()) {
+          // (Adobe's font files on Windows have no extension: a font is known
+          // by its first four bytes.)
+          if (!hasFontSignature(it->path().string())) continue;
+        } else if (ext != ".ttf" && ext != ".otf" && ext != ".ttc" && ext != ".otc") {
+          continue;
+        }
         scanFile(it->path().string(), faces);
       } catch (...) {
       }
