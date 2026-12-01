@@ -10,9 +10,11 @@
 <body>
 <header id="bar">
   <div class="cluster">
-    <button id="loadSel" title="Load the Text Animator titles selected in the timeline">Load Selected</button>
-    <button id="loadHead" title="Load every Text Animator title under Resolve's playhead, and grab that frame as a reference">Load at Frame</button>
-    <label class="check" title="Load whatever you select in Resolve's timeline"><input type="checkbox" id="follow" checked> Follow selection</label>
+    <button id="loadSel" class="only-edit" title="Load the Text Animator titles selected in the timeline">Load Selected</button>
+    <button id="loadHead" class="only-edit" title="Load every Text Animator title under Resolve's playhead, and grab that frame as a reference">Load at Frame</button>
+    <button id="fusionCreate" class="only-fusion primary" title="Put a Text Animator Layout group in the comp the Fusion page shows: a node per layer, stacked by a MultiMerge, wired in front of MediaOut">Create Text Animator Layout</button>
+    <button id="fusionReload" class="only-fusion" title="Read the layout in the comp the Fusion page shows again">Reload Layout</button>
+    <label class="check" title="Edit page: load whatever you select in the timeline. Fusion page: follow the clip the Fusion page shows"><input type="checkbox" id="follow" checked> Follow selection</label>
   </div>
   <div class="cluster">
     <button id="undo" title="Undo the panel's last edit, on every layer it changed (⌘Z)">Undo</button>
@@ -23,7 +25,7 @@
     <div class="menu">
       <button class="mbtn">Title ▾</button>
       <div class="mlist">
-        <button id="upgradeSubs" title="Turn the subtitles selected in Resolve's timeline (or, with none selected, those between the In and Out marks) into Text Animator titles with the same text and timing">Upgrade Subtitles…</button>
+        <button id="upgradeSubs" class="only-edit" title="Turn the subtitles selected in Resolve's timeline (or, with none selected, those between the In and Out marks) into Text Animator titles with the same text and timing">Upgrade Subtitles…</button>
         <button id="dupe" data-need="sel" title="Copy the selected layers onto free tracks">Duplicate</button>
         <div class="msep"></div>
         <div class="mhead">Split into a title per</div>
@@ -57,6 +59,7 @@
   </div>
   <div id="status" class="status"></div>
 </header>
+<div id="pageBanner" class="pagebanner"></div>
 
 <main>
   <aside id="layersPane">
@@ -88,7 +91,7 @@
         <button id="guideBtn" title="Rulers and your own guides">Guides ▾</button>
         <label class="check"><input type="checkbox" id="boxes" checked> Boxes</label>
       </div>
-      <div class="cluster" title="A frame from Resolve without the titles, to lay out against">
+      <div class="cluster only-edit" title="A frame from Resolve without the titles, to lay out against">
         <button id="grabRef" title="Grab the frame at Resolve's playhead, without the Text Animator titles, as a reference behind the stage">Grab Reference</button>
         <label class="check"><input type="checkbox" id="showRef" checked> Reference</label>
         <input type="range" id="refOpacity" min="0" max="100" value="100" title="How strongly the reference shows">
@@ -113,7 +116,7 @@
       <button id="startToHead" title="Trim the selected layers so each one starts at the panel's frame, its end kept">Start to Playhead</button>
       <button id="endToHead" title="Trim the selected layers so each one ends at the panel's frame, its start kept">End to Playhead</button>
       <label class="check" title="Play the sound of the audio clips under the titles, from their media files (no Fairlight effects or clip volume)"><input type="checkbox" id="sound" checked> Sound</label>
-      <label class="check livesw" title="Off: Resolve renders only the titles for the stage, not the footage under them -- lighter on a heavy timeline. The text still updates and plays; the grabbed reference stands in for the footage."><input type="checkbox" id="footageSw" checked> Footage</label>
+      <label class="check livesw only-edit" title="Off: Resolve renders only the titles for the stage, not the footage under them -- lighter on a heavy timeline. The text still updates and plays; the grabbed reference stands in for the footage."><input type="checkbox" id="footageSw" checked> Footage</label>
     </div>
     <div id="tbGrip" title="Drag to resize the timing bar; double-click to fit every track"></div>
     <div id="timebar"><canvas id="timeCanvas"></canvas></div>
@@ -144,7 +147,7 @@
         <div id="pickInfo" class="dim"></div>
         <div class="pbtns">
           <button id="pickApply" title="Give the selected titles this layout's look, position and animation, layer by layer; each keeps its text and its place on the timeline">Apply to Selected</button>
-          <button id="pickPlace" class="primary">Place</button>
+          <button id="pickPlace" class="primary only-edit">Place</button>
         </div>
       </div>
     </div>

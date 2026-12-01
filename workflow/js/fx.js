@@ -1,5 +1,8 @@
 // The Effects page: an effect stack for the selected titles -- Fusion nodes
-// inside each title's group, after the Text Animator node -- and templates.
+// after each title's Text Animator node -- and templates. On the Fusion page
+// it works on layers of the layout (each layer's chain before the merge), or
+// with Whole Layout on the layout itself (one chain after the merge, run once
+// on the merged picture); see main.js fxLayout.
 //
 //   Stack       the first selected title's nodes, in picture order. Drag to
 //               reorder, the eye to bypass, x to remove, click to open its
@@ -36,6 +39,8 @@ const Fx = {
     init() {
         this.box = $('fxPage');
         this.box.innerHTML = `
+            <div class="qseg fxscope only-fusion" title="On the Fusion page: an effect per selected layer, or one on the whole layout after its merge (once, on the merged picture: lighter than one per layer)">
+              <button data-scope="layers">Selected Layers</button><button data-scope="whole">Whole Layout</button></div>
             <div class="fxhead"><div id="fxApplied" class="dim"></div></div>
             <div class="fxsec">
               <div class="fxsechead"><span class="qhead">Stack</span>
@@ -49,6 +54,15 @@ const Fx = {
               <div class="fxbig"><img id="fxBigImg" alt=""><div id="fxBigNote" class="dim">Hover a template to see it</div></div>
               <div id="fxCards" class="fxcards"></div>
             </div>`;
+        try { this.scope = localStorage.getItem('ta.fxScope') || 'layers'; } catch { this.scope = 'layers'; }
+        for (const b of this.box.querySelectorAll('.fxscope button')) {
+            b.onclick = () => {
+                this.scope = b.dataset.scope;
+                try { localStorage.setItem('ta.fxScope', this.scope); } catch { /* per-viewer */ }
+                this.open = null;
+                this.refresh();
+            };
+        }
         $('fxRemove').onclick = () => this.apply(null);
         $('fxAdd').onclick = () => this.pickNode();
         $('fxKeep').onclick = () => this.keep();
@@ -60,16 +74,31 @@ const Fx = {
         this.load();
     },
 
-    first() { return App.selectedLayers()[0] || null; },
-    keys() { return App.selectedLayers().map((l) => l.key); },
+    // What the page works on: the selected titles (layers), or on the Fusion
+    // page with Whole Layout, the layout itself (main.js fxLayout: the key of
+    // a layer in it, marked #whole).
+    scope: 'layers',
+    wholeLabel: '',
+    whole() { return App.page === 'fusion' && this.scope === 'whole'; },
+    targets() {
+        if (this.whole()) {
+            const l = App.layers[0];
+            return l ? [Object.assign({}, l, { key: l.key + '#whole', whole: true, values: Object.assign({}, l.values, { effect: this.wholeLabel }) })] : [];
+        }
+        return App.selectedLayers();
+    },
+    first() { return this.targets()[0] || null; },
+    keys() { return this.targets().map((l) => l.key); },
 
     // --- the stack ----------------------------------------------------------
     async refresh() {
         const l = this.first();
         this.update();
         // Only while the page shows: reading a chain asks Resolve.
+        for (const b of this.box.querySelectorAll('.fxscope button')) b.classList.toggle('on', b.dataset.scope === this.scope);
         if (!l || $('fxPage').classList.contains('hidden')) { this.chain = []; this.renderStack(); return; }
         try { this.chain = await App.call('chain', { key: l.key }); } catch (e) { this.chain = []; App.status(e.message, true); }
+        if (l.whole) { try { this.wholeLabel = await App.call('effectLabel', { key: l.key }); } catch { this.wholeLabel = ''; } this.update(); }
         if (this.open && !this.chain.some((n) => n.name === this.open)) this.open = null;
         this.renderStack();
     },
@@ -81,7 +110,7 @@ const Fx = {
         if (!l) { box.innerHTML = '<div class="dim fxempty">Select titles to give them an effect.</div>'; return; }
         const ta = document.createElement('div');
         ta.className = 'fxrow fxsource';
-        ta.innerHTML = '<span class="fxdot"></span><span>Text Animator</span>';
+        ta.innerHTML = '<span class="fxdot"></span><span>' + (l.whole ? 'The layout, all layers merged' : 'Text Animator') + '</span>';
         box.appendChild(ta);
         if (!this.chain.length) {
             const e = document.createElement('div');
@@ -302,7 +331,7 @@ const Fx = {
         const recent = (() => { try { return JSON.parse(localStorage.getItem('ta.recentNodes') || '[]'); } catch { return []; } })();
         const type = await new Promise((resolve) => {
             const modal = $('modal'), body = $('modalBody'), box = modal.querySelector('.box');
-            $('modalTitle').textContent = 'Add a node to ' + App.selectedLayers().length + ' title' + (App.selectedLayers().length > 1 ? 's' : '');
+            $('modalTitle').textContent = this.whole() ? 'Add a node to the whole layout' : 'Add a node to ' + this.targets().length + ' title' + (this.targets().length > 1 ? 's' : '');
             body.innerHTML = '';
             const q = Object.assign(document.createElement('input'), { placeholder: 'Search ' + this.types.length + ' nodes: glow, blur, shadow…' });
             const list = document.createElement('div');
@@ -387,7 +416,14 @@ const Fx = {
     },
 
     update() {
-        const s = App.selectedLayers();
+        const s = this.targets();
+        if (this.whole() && $('fxApplied')) {
+            $('fxApplied').textContent = !s.length ? 'No layout to give an effect' : 'The whole layout: ' + (this.wholeLabel ? (this.wholeLabel === 'Custom' ? 'its own stack' : this.wholeLabel) : 'no effect') + ' (after the merge, once)';
+            $('fxRemove').disabled = !s.length || !this.wholeLabel || this.busy;
+            $('fxAdd').disabled = !s.length || this.busy;
+            $('fxKeep').disabled = !s.length || this.busy;
+            return;
+        }
         const names = [...new Set(s.map((l) => l.values.effect || ''))];
         const el = $('fxApplied');
         if (!el) return;
@@ -442,7 +478,7 @@ const Fx = {
             const re = Object.assign(document.createElement('button'), { className: 'fxre', textContent: '↻', title: 'A new preview from the selected title (it must have this template)' });
             re.onclick = async (e) => {
                 e.stopPropagation();
-                const l = App.selectedLayers().find((q) => q.values.effect === fx.name);
+                const l = this.targets().find((q) => q.values.effect === fx.name);
                 if (!l) { App.status('Select a title that has "' + fx.name + '" for its preview'); return; }
                 try { fx.preview = await App.call('effectPreview', { name: fx.name, uid: l.uid, frame: this.previewFrame(l) }); this.render(); } catch (err) { App.status(err.message, true); }
             };
@@ -467,7 +503,7 @@ const Fx = {
     },
 
     async apply(name) {
-        const s = App.selectedLayers();
+        const s = this.targets();
         if (!s.length || this.busy) return;
         this.busy = true;
         this.update();

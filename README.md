@@ -769,6 +769,52 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   it touched. Resolve's own undo keeps one step per title, so there the same
   edit to five layers takes five Cmd-Z.
 
+**On the Fusion page.** The panel follows the page Resolve shows: the Edit
+page works as above; on the Fusion page it works on a **Text Animator Layout**
+group in the comp of the clip the page shows; on any other page it waits.
+Controls that only make sense on one page (Load Selected and Load at Frame,
+Upgrade Subtitles, Place, the reference and Footage, the Effects tab) appear
+only there, and each page keeps its own Undo.
+
+- *Create Text Animator Layout* puts the group in the comp and wires it in
+  front of MediaOut (over what fed it, through a Merge called TAL_Over). Inside:
+  a transparent source the frame's size, one Text Animator node per layer, and
+  a MultiMerge stacking them, laid out the same way every time (the source on
+  the left, the layers in one column with the top layer first, the merge on
+  the right).
+- **Several layouts** can share a comp: *+ New Layout* adds another group
+  (with node names of its own, placed below and wired in over what was there).
+  The panel loads the layouts selected in Fusion's node view (a group, or any
+  node inside one) and follows that selection with *Follow selection* on;
+  with nothing selected it keeps what it has, and on opening loads every
+  layout. With more than one loaded each layer is labelled by its layout
+  (A·L1, B·L2…), and every operation stays inside a layer's own layout:
+  + Text goes into the selected layer's layout, *Layer ↑ / ↓* moves within
+  it, Delete rebuilds each layout it touches, and Stack refuses layers of
+  different layouts.
+- A **layer** is a node. Its track is its place in the MultiMerge (L1 at the
+  bottom; *Layer ↑ / ↓* reorder it), its time on the timing bar is the node's
+  active range (the bar in Fusion's Keyframes view), and the plugin times its
+  animation from that range's start (the hidden *layerStart* and
+  *layerLength*, which the panel keeps in step).
+- Styling, Quick Effects, the Inspector, the stage, Counter, Split, Stack,
+  Duplicate, Delete and Apply to Selected all work on layers as on titles.
+  A layer's box comes from the plugin: the panel changes the hidden
+  *layoutMeasure*, the plugin lays the text out and answers in *layoutBox*.
+- **Effects** work as on titles, with a choice at the top of the Effects tab:
+  *Selected Layers* puts a stack on each selected layer (between its node and
+  the merge, in its row of the group), *Whole Layout* puts one stack after the
+  merge, on the merged picture once: lighter than the same effect on every
+  layer. Templates, Save as Template, bypass, reordering and every control
+  work on both.
+- Adding or removing layers rebuilds the group (Fusion scripting cannot put a
+  node into an existing group): the panel saves it, edits the text, and builds
+  it again where it was from that file, its links, order and ranges put back
+  (adding or removing effect nodes does the same). Should Fusion not build
+  it in time, the group is built again as it was.
+  Fusion builds groups from a file only while the Fusion page shows that
+  comp, so adding and removing need that page. The rest works from either.
+
 How it talks to Resolve, for whoever changes it: the Workflow Integration
 bridge hands back Fusion comps whose tools have no methods, so every read and
 write of a Text Animator node runs as Lua inside the comp (`comp.Execute`),

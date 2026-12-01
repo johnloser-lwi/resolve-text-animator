@@ -228,6 +228,7 @@ const Layouts = {
 
     async place(name) {
         if (!name) return;
+        if (App.page !== 'edit') { App.status('Placing a layout works on the Edit page; on the Fusion page, Apply to Selected gives layers its look', true); return; }
         this.close();
         App.status('Placing "' + name + '"…');
         try {

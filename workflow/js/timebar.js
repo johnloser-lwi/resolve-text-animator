@@ -212,7 +212,7 @@ const Timebar = {
             if (y + h < g.ruler || y > this.H) return;
             c.fillStyle = '#8b8b93';
             c.font = '10px -apple-system, sans-serif';
-            c.fillText('V' + row.track, 8, y + h / 2 + 3);
+            c.fillText(row.layers && row.layers[0] ? App.trackLabel(row.layers[0]) : 'V' + row.track, 8, y + h / 2 + 3);
             for (const l of row.layers) this.drawClip(c, g, l, y, h);
         });
         // The box of a box selection.

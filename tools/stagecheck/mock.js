@@ -214,6 +214,11 @@
         deleteLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = true; return true; },
         restoreLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = false; return true; },
         placeLayout: async ({ name }) => { window.lastPlaced = name; return []; },
+        page: async () => window.mockPage || 'edit',
+        fusionClipId: async () => null,
+        fusionLayout: async () => ({ clip: null, group: null, layers: [] }),
+        fusionCreate: async () => { throw new Error('not in the mock'); },
+        clipFrame: async () => { throw new Error('not in the mock'); },
         subtitles: async () => window.mockSubtitles || { from: 'none', subs: [], track: 2 },
         readLayout: async ({ name }) => {
             const l = layouts.find((x) => x.name === name);

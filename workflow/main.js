@@ -79,20 +79,29 @@ function handle(name, fn) {
 
 handle('info', () => timeline.info());
 handle('layers', ({ mode, frame, uids }) => timeline.layers(mode, mode === 'uids' ? uids : frame));
+// A Fusion layout's layer is "<clip uid>#<node>" (lib/layoutgroup.js): the clip
+// operations below take that form to its group instead of the timeline.
+const isLayer = (uid) => String(uid || '').includes('#');
+handle('page', () => timeline.page());
+handle('fusionLayout', ({ clip, groups } = {}) => timeline.fusionLayout(clip, groups));
+handle('fusionWatch', () => timeline.fusionWatch());
+handle('fusionCreate', () => timeline.fusionCreate(DATA_DIR));
+handle('fusionClipId', async () => { const c = await timeline.fusionClip(); return c ? c.uid : null; });
+handle('clipFrame', ({ uid, frame, max }) => timeline.clipFrame(uid, frame, max));
 handle('selectionIds', () => timeline.selectionIds());
 handle('read', ({ key }) => timeline.read(key));
 handle('counter', ({ key, keys, settings }) => timeline.counter(key, keys, settings));
 handle('uncounter', ({ key, text }) => timeline.uncounter(key, text));
 handle('options', ({ key, input }) => timeline.options(key, input));
 handle('frame', ({ frame, max }) => timeline.frame(frame, max));
-handle('bounds', ({ uid, frame, size }) => timeline.bounds(uid, frame, size));
-handle('enable', ({ uid, on }) => timeline.setEnabled(uid, on));
-handle('move', ({ uid, start, track }) => timeline.move(uid, start, track));
-handle('length', ({ uid, length }) => resize(uid, null, length));
-handle('stack', ({ uids }) => timeline.stack(uids));
+handle('bounds', ({ uid, frame, size }) => (isLayer(uid) ? timeline.fusionBox(uid) : timeline.bounds(uid, frame, size)));
+handle('enable', ({ uid, on }) => (isLayer(uid) ? timeline.fusionEnable(uid, on) : timeline.setEnabled(uid, on)));
+handle('move', ({ uid, start, track, base }) => (isLayer(uid) ? timeline.fusionMove(uid, start, track, base) : timeline.move(uid, start, track)));
+handle('length', ({ uid, length }) => (isLayer(uid) ? timeline.fusionResize(uid, null, length) : resize(uid, null, length)));
+handle('stack', ({ uids }) => (uids.some(isLayer) ? timeline.fusionStack(uids) : timeline.stack(uids)));
 handle('subtitles', () => timeline.subtitles());
-handle('trimStart', ({ uid, start }) => resize(uid, start, null));
-handle('remove', ({ uids }) => timeline.remove(uids));
+handle('trimStart', ({ uid, start }) => (isLayer(uid) ? timeline.fusionResize(uid, start, null) : resize(uid, start, null)));
+handle('remove', ({ uids }) => (uids.some(isLayer) ? timeline.fusionRemove(uids, DATA_DIR) : timeline.remove(uids)));
 handle('playhead', ({ frame }) => timeline.setPlayhead(frame));
 handle('playheadFrame', () => timeline.playheadFrame());
 handle('footage', () => timeline.footageSpans());
@@ -159,7 +168,14 @@ async function addLayer({ start, length, fromTrack, values }) {
     }
     return layer;
 }
-handle('add', addLayer);
+handle('add', async (args) => {
+    // Into a Fusion layout: { clip } names the layout's clip.
+    if (args.clip) {
+        const [layer] = await timeline.fusionAdd(args.clip, [{ start: args.start, end: args.start + args.length, values: args.values }], DATA_DIR, args.group);
+        return layer;
+    }
+    return addLayer(args);
+});
 
 // A title's new start and/or length. Resolve gives every title a nominal
 // source as long as its Standard Generator Duration when it was inserted (5 s
@@ -332,14 +348,69 @@ handle('effectPreview', ({ name, uid, frame }) => effectPreview(name, uid, frame
 // put inside the title's group is first moved out after it: read as a
 // template, taken out through the comp file, built again live.
 const ta = require('./lib/ta');
+const layoutgroup = require('./lib/layoutgroup');
+// A key "<clip>#<node>#whole" is the whole Fusion layout the node is in: its
+// chain after the merge, inside the group.
 async function fx(key, step) {
-    const [uid, tool] = key.split('#');
+    const [uid, tool, scope] = key.split('#');
+    const whole = scope === 'whole';
+    const comp = await timeline.comp(uid);
+    const r0 = await ta.effects(comp, tool, { op: 'read', whole });
+    if (r0.layer) return fxLayout(uid, tool, whole, comp, r0, step);
     if (step.op !== 'read' && step.op !== 'bypass' && step.op !== 'label') {
         const r = await ta.effects(await timeline.comp(uid), tool, { op: 'read' });
         if (r.legacy) await moveOut(uid, tool);
     }
     return ta.effects(await timeline.comp(uid), tool, step);
 }
+// A layer of a Fusion layout, or the whole layout: Fusion scripting cannot
+// make or delete a node inside a group, so a structural step rebuilds the
+// group (lib/layoutgroup.js) with the nodes in or out, and the chain is wired
+// live (ta.effects). Reads, bypass, reorder and labels are live alone.
+async function fxLayout(uid, tool, whole, comp, r0, step) {
+    const live = (st) => ta.effects(comp, tool, Object.assign({ whole }, st));
+    const chain = (Array.isArray(r0.nodes) ? r0.nodes : []).map((n) => n.name);
+    const base = (type) => 'TAPost_' + (String(type).split('.').pop().replace(/[^A-Za-z0-9]/g, '') || 'Node');
+    // How a chain sits in the group: a layer's along its row; the whole
+    // layout's after the merge, the group's output taking its end.
+    const shape = (list, tail) => (whole ? { output: tail || (list.length ? list[list.length - 1] : r0.merge), whole: list } : { place: { [tool]: list } });
+    if (step.op === 'read' || step.op === 'bypass' || step.op === 'label') return live(step);
+    if (step.op === 'move' && !whole) return live(step);
+    await timeline.fusionGuard(uid);
+    if (step.op === 'move') {
+        // The whole layout's end may change: the group's output follows it.
+        const r = await live(step);
+        const now = (await live({ op: 'read' })).nodes.map((n) => n.name);
+        await layoutgroup.rebuild(comp, r0.group, shape(now), DATA_DIR);
+        return r;
+    }
+    if (step.op === 'add') {
+        const [name] = await layoutgroup.freeNodeNames(comp, [base(step.type) + '1']);
+        const list = chain.concat([name]);
+        await layoutgroup.rebuild(comp, r0.group, Object.assign({ add: [{ tool: name, ctor: step.type }] }, shape(list)), DATA_DIR);
+        await live({ op: 'relinkChain', names: list });
+        return name;
+    }
+    if (step.op === 'remove') {
+        await live(step);
+        const list = chain.filter((n) => n !== step.name);
+        await layoutgroup.rebuild(comp, r0.group, Object.assign({ remove: [step.name] }, shape(list)), DATA_DIR);
+        await live({ op: 'relinkChain', names: list });
+        return true;
+    }
+    if (step.op === 'set') {
+        await live({ op: 'clear' });
+        const nodes = step.nodes || [];
+        const names = await layoutgroup.freeNodeNames(comp, nodes.map((n) => 'TAPost_' + n.name));
+        const byName = Object.fromEntries(nodes.map((n, i) => [n.name, names[i]]));
+        await layoutgroup.rebuild(comp, r0.group, Object.assign({ remove: chain, add: nodes.map((n, i) => ({ tool: names[i], ctor: n.type })) },
+            shape(names, byName[step.tail])), DATA_DIR);
+        if (!nodes.length) return {};
+        return live(Object.assign({}, step, { nodes: nodes.map((n, i) => Object.assign({}, n, { existing: names[i] })) }));
+    }
+    return live(step);
+}
+
 // Resolve's viewer, redrawn after an effect changes (timeline.refreshViewer).
 async function refresh() {
     try { await timeline.refreshViewer(); } catch (e) { log('refresh viewer', String(e)); }
@@ -404,6 +475,11 @@ async function chainOf(key) {
     return (Array.isArray(r.nodes) ? r.nodes : []).map((n) => ({ name: n.name, id: n.id, label: names.get(n.id) || String(n.id).split('.').pop(), bypass: !!n.bypass, loose: !!n.loose }));
 }
 handle('chain', ({ key }) => chainOf(key));
+handle('effectLabel', async ({ key }) => {
+    const [uid, tool, scope] = key.split('#');
+    const r = await ta.effects(await timeline.comp(uid), tool, { op: 'read', whole: scope === 'whole' });
+    return r.label || '';
+});
 
 // op: { add: type } | { remove: name } | { move: name, to } | { bypass: name, on }
 handle('chainEdit', async ({ keys, op }) => {
@@ -451,8 +527,10 @@ handle('nodeWrite', async ({ keys, node, values, undo, label }) => {
 handle('templateFrom', async ({ key, name, frame }) => {
     const n = safeName(name);
     if (!n) throw new Error('A template needs a name.');
-    const [uid, tool] = key.split('#');
-    const t = effectsLib.templateFrom(await timeline.compText(uid), tool);
+    const [uid, tool, scope] = key.split('#');
+    let from = null;
+    if (scope === 'whole') from = (await ta.effects(await timeline.comp(uid), tool, { op: 'read', whole: true })).merge;
+    const t = effectsLib.templateFrom(await timeline.compText(uid), tool, from);
     fs.writeFileSync(fxFile(n), JSON.stringify({ name: n, text: t.text, nodes: t.nodes, headInput: t.headInput }, null, 1));
     try { await effectPreview(n, uid, frame); } catch (e) { log('template preview', String(e)); }
     // The title now carries that template by name.

@@ -25,7 +25,88 @@ const App = {
         if (isErr) console.warn(msg);
     },
 
+    // Which Resolve page the panel works for: 'edit', 'fusion' or 'other'
+    // (anything else: nothing to edit). On the Fusion page the layers are the
+    // nodes of the Text Animator Layout group in the comp the page shows
+    // (lib/layoutgroup.js); this.layout is { clip, group } then.
+    page: 'edit',
+    layout: null,
+    pageHistory: {},
+
+    // V2 on the Edit page; L2 in a Fusion layout, or A·L2 with several.
+    trackLabel(l) {
+        if (!l) return '';
+        if (!l.fusion) return 'V' + l.track;
+        const gs = (this.layout && this.layout.groups) || [];
+        return (gs.length > 1 ? String.fromCharCode(65 + Math.max(0, gs.indexOf(l.group))) + '·' : '') + 'L' + (l.ltrack || l.track);
+    },
+
+    banner(text) { const b = $('pageBanner'); if (b) b.textContent = text || ''; },
+
+    async setPage(mode) {
+        if (mode === this.page) return;
+        // Each page keeps its own Undo: a Fusion edit never undoes into the Edit page.
+        this.pageHistory[this.page] = { history: this.history, future: this.future };
+        const h = this.pageHistory[mode] || { history: [], future: [] };
+        this.history = h.history; this.future = h.future;
+        this.page = mode;
+        document.body.dataset.page = mode;
+        this.layout = null;
+        this.layers = [];
+        this.selected = new Set();
+        this.bounds.clear();
+        this.gen++;
+        this.banner(mode === 'other' ? 'Open the Edit or Fusion page to lay out titles.' : '');
+        if (mode === 'fusion') await this.loadFusion();
+        this.emit('layers'); this.emit('selection'); this.emit('frame'); this.emit('page');
+    },
+
+    // The layout in the comp the Fusion page shows.
+    // groups: which layouts (names); by default those selected in Fusion's
+    // node view, else every one in the comp.
+    async loadFusion(groups) {
+        try {
+            await this.refreshInfo();
+            const r = await this.call('fusionLayout', { groups });
+            this.layout = r.clip ? { clip: r.clip, group: r.group, groups: r.groups || [] } : null;
+            document.body.dataset.layout = r.group ? 'yes' : 'none';
+            const cb = $('fusionCreate');
+            if (cb) cb.textContent = r.group ? '+ New Layout' : 'Create Text Animator Layout';
+            const keep = new Set([...this.selected].filter((k) => r.layers.some((l) => l.key === k)));
+            this.layers = r.layers;
+            this.selected = keep.size ? keep : new Set(r.layers.map((l) => l.key));
+            this.bounds.clear();
+            if (r.clip && (this.frame < r.clip.start || this.frame >= r.clip.end)) this.frame = Math.max(r.clip.start, Math.min(r.clip.end - 1, this.info.playhead));
+            this.gen++;
+            if (!r.clip) this.banner('The Fusion page shows no clip.');
+            else if (r.noComp) this.banner('"' + r.clip.name + '" has no Fusion comp.');
+            else if (!r.group) this.banner('"' + r.clip.name + '" has no Text Animator Layout yet: Create Text Animator Layout puts one in its comp.');
+            else {
+                this.banner('');
+                const gs = r.groups || [r.group];
+                this.status(r.layers.length + ' layer' + (r.layers.length === 1 ? '' : 's') + ' in ' +
+                    (gs.length > 1 ? gs.length + ' layouts (' + gs.map((g, i) => String.fromCharCode(65 + i) + ': ' + g).join(', ') + ')' : gs[0]) + ' on "' + r.clip.name + '"');
+            }
+            this.emit('layers'); this.emit('selection'); this.emit('frame');
+        } catch (e) {
+            this.status(e.message, true);
+        }
+    },
+
     async call(name, arg) {
+        // New titles go into the Fusion layout on the Fusion page.
+        if (name === 'add' && this.page === 'fusion') {
+            if (!this.layout || !this.layout.group) throw new Error('Create a Text Animator Layout first.');
+            // Into the layout of the (first) selected layer.
+            const sel = this.selectedLayers()[0];
+            if (!arg.clip) arg = Object.assign({}, arg, { clip: this.layout.clip.uid, group: (sel && sel.group) || this.layout.group });
+        }
+        // A layer's track here counts across the layouts shown; main takes
+        // off the tracks below its own layout's.
+        if (name === 'move' && arg && arg.track != null && this.page === 'fusion') {
+            const l = this.layers.find((x) => x.uid === arg.uid);
+            if (l && l.fusion) arg = Object.assign({}, arg, { base: l.base || 0 });
+        }
         this.busy++;
         try { return await window.ta[name](arg); }
         catch (e) {

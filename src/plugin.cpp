@@ -3,6 +3,7 @@
 // coordinates into the flat local space the core code works in.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <atomic>
 #include <chrono>
@@ -774,6 +775,10 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     _charTracking = fetchDoubleParam("charTracking");
     _charBaseline = fetchDoubleParam("charBaseline");
     _macroLayout = paramExists("macroLayout") ? fetchBooleanParam("macroLayout") : nullptr;
+    _layerStart = paramExists("layerStart") ? fetchDoubleParam("layerStart") : nullptr;
+    _layerLength = paramExists("layerLength") ? fetchDoubleParam("layerLength") : nullptr;
+    _layoutMeasure = paramExists("layoutMeasure") ? fetchIntParam("layoutMeasure") : nullptr;
+    _layoutBox = paramExists("layoutBox") ? fetchStringParam("layoutBox") : nullptr;
     // The same lists the descriptor was given: both come from one scan.
     _families = rta::fontFamilies();
     if (_families.empty()) _families.push_back("(no fonts found)");  // as described
@@ -874,6 +879,11 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     // rendered, pinning clip time to 0 so the entrance never started at all.
     // Three separate versions broke that way. Being wrong only when the head is
     // extended is a much smaller fault than not animating.
+    // A layer in a Fusion layout group: the panel says where it starts.
+    if (_layerStart) {
+      const double ls = _layerStart->getValue();
+      if (ls >= 0.0) return ls;
+    }
     double start = 0.0, length = 0.0;
     if (rta::getClipRange(this, start, length)) return start;
     return 0.0;
@@ -889,6 +899,14 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     if (rta::getClipBounds(this, b1, b2) && b2 > origin) {
       length = b2 - origin;
       have = true;
+    }
+    // A layer in a Fusion layout group runs as long as the panel says.
+    if (_layerLength) {
+      const double ll = _layerLength->getValue();
+      if (ll > 0.0) {
+        length = ll;
+        have = true;
+      }
     }
     const double lengthOverride = _clipLengthOverride->getValueAtTime(time);
     if (lengthOverride > 0.0) {
@@ -1478,7 +1496,74 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     syncVisibility();
   }
 
+  // The box the settled text fills (fill, outline, shadow, background box;
+  // no animation), as fractions of the frame from its top left:
+  // "<tick> x1 y1 x2 y2", or "<tick>" alone when nothing is drawn. Asked for
+  // by the layout panel in Fusion, where a node cannot be rendered alone to
+  // find it; tick is the layoutMeasure value that asked, so the panel knows
+  // the answer is fresh.
+  void measureLayout(double t) {
+    if (!_layoutBox || !_layoutMeasure) return;
+    const std::string tick = std::to_string(_layoutMeasure->getValue());
+    std::string box;
+    try {
+    if (_textEnable->getValueAtTime(t)) {
+      // The frame: the size it was last rendered at, else the project's.
+      // (A clip's region of definition cannot be asked for here, outside a
+      // render: Fusion fails the call.)
+      int w = _lastFrameW.load(), h = _lastFrameH.load();
+      if (w <= 0 || h <= 0) {
+        const OfxPointD ps = getProjectSize();
+        w = int(std::lround(ps.x));
+        h = int(std::lround(ps.y));
+      }
+      if (w > 0 && h > 0) {
+        const rta::TextSettings ts = readTextSettings(t);
+        std::shared_ptr<const rta::TextRaster> r;
+        {
+          std::lock_guard<std::mutex> lock(_cache.mutex);
+          const uint64_t want = rta::textRasterKey(ts, w, h);
+          if (!_cache.textRaster || _cache.textRaster->key != want) _cache.textRaster = rta::renderText(ts, w, h);
+          r = _cache.textRaster;
+        }
+        int x1 = r->width, y1 = r->height, x2 = -1, y2 = -1;
+        const bool under = !r->under.empty();
+        for (int y = 0; y < r->height; ++y) {
+          const size_t row = size_t(y) * size_t(r->width) * 4;
+          for (int x = 0; x < r->width; ++x) {
+            const size_t i = row + size_t(x) * 4 + 3;
+            if (r->glyphs[i] > 0.004f || (under && r->under[i] > 0.004f)) {
+              x1 = std::min(x1, x);
+              x2 = std::max(x2, x);
+              y1 = std::min(y1, y);
+              y2 = std::max(y2, y);
+            }
+          }
+        }
+        if (x2 >= 0) {
+          char buf[96];
+          std::snprintf(buf, sizeof buf, " %.5f %.5f %.5f %.5f", double(x1) / r->width, double(y1) / r->height,
+                        double(x2 + 1) / r->width, double(y2 + 1) / r->height);
+          box = buf;
+        }
+      } else {
+        box = " ! no frame size";
+      }
+    }
+    } catch (const std::exception& e) {
+      box = std::string(" ! ") + e.what();
+    } catch (...) {
+      box = " ! failed";
+    }
+    _layoutBox->setValue(tick + box);
+  }
+
   void changedParam(const OFX::InstanceChangedArgs& args, const std::string& name) override {
+    if (name == "layoutMeasure") {
+      measureLayout(args.time);
+      return;
+    }
+    if (name == "layoutBox" || name == "layerStart" || name == "layerLength") return;
     // Tabs. Picking on one row clears the other, which calls back here at once
     // for that row with an empty value; GetTabRow says -1 for it and nothing
     // happens. The fallback Choice is one control and needs none of that.
@@ -1815,6 +1900,12 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
   bool _syncingCharUI = false;
   bool _internalEdit = false;
   OFX::BooleanParam* _macroLayout = nullptr;  // inside a Fusion macro: show every tab
+  // The layout panel's Fusion group: this node's layer, and its measured box.
+  OFX::DoubleParam* _layerStart = nullptr;
+  OFX::DoubleParam* _layerLength = nullptr;
+  OFX::IntParam* _layoutMeasure = nullptr;
+  OFX::StringParam* _layoutBox = nullptr;
+  std::atomic<int> _lastFrameW{0}, _lastFrameH{0};  // the last text render's frame, for measureLayout
 
   // Exit stage.
   OFX::BooleanParam *_enableIn, *_enableOut, *_linkOut, *_mirrorOut;
@@ -1934,6 +2025,8 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
   std::shared_ptr<const rta::TextRaster> textRaster;
   if (textOn) {
     const int tw = common.x2 - common.x1, th = common.y2 - common.y1;
+    _lastFrameW = tw;
+    _lastFrameH = th;
     const rta::TextSettings ts = readTextSettings(args.time);
     std::lock_guard<std::mutex> lock(_cache.mutex);
     const uint64_t want = rta::textRasterKey(ts, tw, th);
@@ -2937,6 +3030,48 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->setDefault(false);
     p->setAnimates(false);
     if (const OFX::GroupParamDescriptor* g = groupFor("macroLayout")) p->setParent(*g);
+    page->addChild(*p);
+  }
+  // A node in the layout panel's Fusion group (Text Animator Layout) has no
+  // clip of its own: the comp is the clip. The panel writes where its layer
+  // starts and how long it runs, in comp frames, keeping them in step with
+  // the node's active range; and asks for the box its settled text fills by
+  // changing layoutMeasure, answered in layoutBox. Never shown; not in
+  // presets (a preset carrying a start would shift a title it is loaded on).
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("layerStart");
+    p->setLabels("Layer Start", "Layer Start", "Layer Start (layout)");
+    p->setRange(-1.0, 10000000.0);
+    p->setDefault(-1.0);
+    p->setAnimates(false);
+    p->setIsSecret(true);
+    p->setCacheInvalidation(OFX::eCacheInvalidateValueAll);
+    page->addChild(*p);
+  }
+  {
+    OFX::DoubleParamDescriptor* p = desc.defineDoubleParam("layerLength");
+    p->setLabels("Layer Length", "Layer Length", "Layer Length (layout)");
+    p->setRange(0.0, 10000000.0);
+    p->setDefault(0.0);
+    p->setAnimates(false);
+    p->setIsSecret(true);
+    p->setCacheInvalidation(OFX::eCacheInvalidateValueAll);
+    page->addChild(*p);
+  }
+  {
+    OFX::IntParamDescriptor* p = desc.defineIntParam("layoutMeasure");
+    p->setLabels("Layout Measure", "Layout Measure", "Layout Measure");
+    p->setDefault(0);
+    p->setAnimates(false);
+    p->setIsSecret(true);
+    page->addChild(*p);
+  }
+  {
+    OFX::StringParamDescriptor* p = desc.defineStringParam("layoutBox");
+    p->setLabels("Layout Box", "Layout Box", "Layout Box");
+    p->setDefault("");
+    p->setAnimates(false);
+    p->setIsSecret(true);
     page->addChild(*p);
   }
 

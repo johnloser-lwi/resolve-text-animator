@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const { runLua } = require('./fusion');
 const ta = require('./ta');
+const layoutgroup = require('./layoutgroup');
 const schema = require('../js/schema');
 const { log } = require('./log');
 
@@ -55,7 +56,7 @@ class Timeline {
         const { project, tl } = await this.ctx();
         const fps = parseFps(await tl.GetSetting('timelineFrameRate') || await project.GetSetting('timelineFrameRate'));
         const start = Number(await tl.GetStartFrame());
-        const tc = await tl.GetCurrentTimecode();
+        const playhead = await this.headFrame(tl, fps);
         return {
             name: await tl.GetName(),
             uid: await tl.GetUniqueId(),
@@ -64,7 +65,7 @@ class Timeline {
             end: Number(await tl.GetEndFrame()),
             width: Number(await tl.GetSetting('timelineResolutionWidth')) || 1920,
             height: Number(await tl.GetSetting('timelineResolutionHeight')) || 1080,
-            playhead: tcToFrame(tc, fps) ?? start,
+            playhead: playhead ?? start,
             tracks: Number(await tl.GetTrackCount('video')),
         };
     }
@@ -103,6 +104,15 @@ class Timeline {
     //   mode 'playhead': every clip under the frame given
     //   mode 'uids': the clips with these ids (a refresh)
     async layers(mode, arg) {
+        // A refresh of a Fusion layout's layers: the whole layout again.
+        if (mode === 'uids' && (arg || []).some((u) => String(u).includes('#'))) {
+            // The layouts those layers are in, read again (new layers and all).
+            const clipUid = String(arg.find((u) => String(u).includes('#'))).split('#')[0];
+            const tools = new Set(arg.map((u) => String(u).split('#')[1]).filter(Boolean));
+            const all = await this.fusionLayout(clipUid, '*');
+            const keep = all.groups.filter((g) => all.layers.some((l) => l.group === g && tools.has(l.tool)));
+            return keep.length ? (await this.fusionLayout(clipUid, keep)).layers : all.layers;
+        }
         const { tl } = await this.ctx();
         let items = [];
         if (mode === 'selection') {
@@ -147,6 +157,8 @@ class Timeline {
     }
 
     async item(uid) {
+        // A layer of a Fusion layout is "<clip uid>#<node>": its clip.
+        uid = String(uid).split('#')[0];
         let it = this.items.get(uid);
         if (it) return it;
         await this.layers('uids', [uid]);
@@ -659,6 +671,247 @@ class Timeline {
         }
     }
 
+    // ------------------------------------------------- Fusion layouts
+    // (lib/layoutgroup.js: the group, its nodes and how they map.)
+
+    async page() {
+        const { resolve } = await this.ctx();
+        return String(await resolve.GetCurrentPage() || '');
+    }
+
+    // The clip the Fusion page shows: the current video item.
+    async fusionClip() {
+        const { tl } = await this.ctx();
+        const it = await tl.GetCurrentVideoItem();
+        if (!it) return null;
+        const uid = await it.GetUniqueId();
+        this.items.set(uid, it);
+        const d = await this.describeItem(it, uid);
+        const comp = Number(await it.GetFusionCompCount()) ? await it.GetFusionCompByIndex(1) : null;
+        return Object.assign(d, { comp });
+    }
+
+    // The layouts in a clip's comp (the Fusion page's clip by default):
+    // { clip: { uid, name, start, end, leftOffset }, groups, group, layers }.
+    // Which layouts: wants (group names; '*' every one); by default those
+    // selected in Fusion's node view (a group, or a node in one), else every
+    // one. Each layer carries its group, its place in that group's merge
+    // (ltrack, 1 = bottom) and a track for the panel: the layouts stacked one
+    // above another (base: the tracks below its layout's).
+    async fusionLayout(clipUid, wants) {
+        let clip;
+        if (clipUid) {
+            const it = await this.item(clipUid);
+            clip = Object.assign(await this.describeItem(it, clipUid), { comp: await it.GetFusionCompByIndex(1) });
+        } else {
+            clip = await this.fusionClip();
+        }
+        if (!clip) return { clip: null, group: null, groups: [], layers: [] };
+        const { comp, ...c } = clip;
+        if (!comp) return { clip: c, group: null, groups: [], layers: [], noComp: true };
+        let groups;
+        if (wants === '*') groups = await layoutgroup.findAll(comp, null);
+        else if (wants && wants.length) groups = await layoutgroup.findAll(comp, wants);
+        else {
+            const sel = await layoutgroup.selectedLayouts(comp);
+            groups = await layoutgroup.findAll(comp, sel.length ? sel : null);
+        }
+        if (!groups.length) return { clip: c, group: null, groups: [], layers: [] };
+        const toTl = (cf) => cf + c.start - c.leftOffset;
+        const layers = [];
+        let base = 0;
+        for (const g of groups) {
+            const list = Array.isArray(g.layers) ? g.layers : [];
+            for (const n of list) {
+                const always = !(n.rs > -layoutgroup.FAR && n.re < layoutgroup.FAR);
+                const cs = always ? c.leftOffset : n.rs, ce = always ? c.leftOffset + (c.end - c.start) : n.re + 1;
+                const id = c.uid + '#' + n.tool;
+                const ltrack = n.track || 1;
+                layers.push({
+                    key: id, uid: id, tool: n.tool, clip: c.uid, group: g.group, fusion: true,
+                    name: n.tool, ltrack, base, track: base + ltrack, trackType: 'video',
+                    start: Math.max(c.start, toTl(cs)), end: Math.min(c.end, toTl(ce)),
+                    leftOffset: cs, off: n.pass,
+                    values: await ta.read(comp, n.tool),
+                });
+            }
+            base += Math.max(1, list.length);
+        }
+        layers.sort((a, b) => b.track - a.track);
+        return { clip: c, group: groups[0].group, groups: groups.map((g) => g.group), layers };
+    }
+
+    // Which layouts are selected in the Fusion page's node view, and its clip.
+    async fusionWatch() {
+        const clip = await this.fusionClip();
+        if (!clip || !clip.comp) return { clip: clip ? clip.uid : null, selected: [] };
+        return { clip: clip.uid, selected: await layoutgroup.selectedLayouts(clip.comp) };
+    }
+
+    async fusionCreate(dataDir) {
+        if ((await this.page()) !== 'fusion') throw new Error('Open the Fusion page on the clip to put a layout in.');
+        const clip = await this.fusionClip();
+        if (!clip) throw new Error('The Fusion page shows no clip.');
+        if (!clip.comp) throw new Error('That clip has no Fusion comp.');
+        const info = await this.info();
+        const name = await layoutgroup.create(clip.comp, { width: info.width, height: info.height }, dataDir);
+        // A new layer spans the whole clip, timed from its first frame.
+        const r = await this.fusionLayout(clip.uid, [name]);
+        await this.fusionRanges(r.layers.map((l) => ({ uid: l.uid, start: r.clip.start, end: r.clip.end })), 'Text Animator Layout: new');
+        return this.fusionLayout(clip.uid, [name]);
+    }
+
+    // [{ uid, start, end }] in timeline frames -> active ranges (and the
+    // plugin's layer start and length), one undo step per clip.
+    async fusionRanges(spans, label) {
+        const byClip = new Map();
+        for (const s of spans) {
+            const [clipUid, tool] = String(s.uid).split('#');
+            if (!byClip.has(clipUid)) byClip.set(clipUid, []);
+            byClip.get(clipUid).push({ tool, s });
+        }
+        for (const [clipUid, list] of byClip) {
+            const it = await this.item(clipUid);
+            const d = await this.describeItem(it, clipUid);
+            const toComp = (f) => f - d.start + d.leftOffset;
+            const out = list.map(({ tool, s }) => {
+                const a = Math.max(d.start, Math.round(s.start)), b = Math.min(d.end, Math.round(s.end));
+                if (b - a < 1) throw new Error('A layer needs at least one frame inside its clip.');
+                return { tool, cs: toComp(a), ce: toComp(b) };
+            });
+            await layoutgroup.setRanges(await it.GetFusionCompByIndex(1), out, label);
+        }
+        return true;
+    }
+
+    // A layer, and its own layout (r: that layout alone).
+    async fusionSpan(uid) {
+        const [clipUid, tool] = String(uid).split('#');
+        const all = await this.fusionLayout(clipUid, '*');
+        const found = all.layers.find((x) => x.tool === tool);
+        if (!found) throw new Error('That layer is no longer in the layout.');
+        const r = await this.fusionLayout(clipUid, [found.group]);
+        return { l: r.layers.find((x) => x.tool === tool), r };
+    }
+
+    // Move: a new start keeps the length; a new track is a new place in the
+    // stack (1 = bottom).
+    async fusionMove(uid, start, track, base) {
+        const { l, r } = await this.fusionSpan(uid);
+        if (start != null && start !== l.start) {
+            const len = l.end - l.start;
+            const s = Math.max(r.clip.start, Math.min(r.clip.end - len, Math.round(start)));
+            await this.fusionRanges([{ uid, start: s, end: s + len }], 'Text Animator Layout: move');
+        }
+        // (track is the panel's: the layouts stacked; within its own layout
+        // the layer moves to that place, held to the layout's ends.)
+        const want = track != null ? Math.round(track) - (base ?? 0) : null;
+        if (want != null && want !== l.ltrack) {
+            const bottomUp = r.layers.slice().sort((a, b) => a.ltrack - b.ltrack).map((x) => x.tool).filter((t) => t !== l.tool);
+            const at = Math.max(0, Math.min(bottomUp.length, want - 1));
+            bottomUp.splice(at, 0, l.tool);
+            await layoutgroup.setOrder(await this.comp(r.clip.uid), r.group, bottomUp, 'Text Animator Layout: order');
+        }
+        return true;
+    }
+
+    async fusionResize(uid, start, length) {
+        const { l } = await this.fusionSpan(uid);
+        const s = start ?? l.start;
+        const e = length != null ? l.start + length : l.end;
+        if (e - s < 1) throw new Error('A layer needs at least one frame.');
+        await this.fusionRanges([{ uid, start: s, end: e }], 'Text Animator Layout: ' + (start != null ? 'trim' : 'length'));
+        return { uid };
+    }
+
+    // Stack: in time order, each keeps its start and runs to the last one's
+    // end, and the stack follows time (the first at the bottom).
+    async fusionStack(uids) {
+        const all = [];
+        for (const u of uids) all.push((await this.fusionSpan(u)).l);
+        if (all.length < 2) throw new Error('Select two layers or more to stack them.');
+        if (new Set(all.map((l) => l.group)).size > 1) throw new Error('Stack works within one layout: select layers of the same layout.');
+        const { r } = await this.fusionSpan(uids[0]);
+        all.sort((a, b) => a.start - b.start || a.track - b.track);
+        const end = Math.max(...all.map((l) => l.end));
+        await this.fusionRanges(all.map((l) => ({ uid: l.uid, start: l.start, end })), 'Text Animator Layout: stack');
+        const chosen = new Set(all.map((l) => l.tool));
+        const tracks = all.map((l) => l.track).sort((a, b) => a - b);
+        const bottomUp = r.layers.slice().sort((a, b) => a.ltrack - b.ltrack).map((l) => l.tool);
+        // The chosen layers take the places they had between them, in time order.
+        const slots = bottomUp.map((t, i) => (chosen.has(t) ? i : -1)).filter((i) => i >= 0);
+        slots.forEach((slot, k) => { bottomUp[slot] = all[k].tool; });
+        void tracks;
+        await layoutgroup.setOrder(await this.comp(r.clip.uid), r.group, bottomUp, 'Text Animator Layout: stack');
+        return all.map((l) => ({ uid: l.uid, start: l.start, end }));
+    }
+
+    async fusionEnable(uid, on) {
+        const [clipUid, tool] = String(uid).split('#');
+        return layoutgroup.setPass(await this.comp(clipUid), tool, !on);
+    }
+
+    async fusionBox(uid) {
+        const [clipUid, tool] = String(uid).split('#');
+        return layoutgroup.box(await this.comp(clipUid), tool);
+    }
+
+    async fusionGuard(clipUid) {
+        if ((await this.page()) !== 'fusion') throw new Error('Adding or removing layers works on the Fusion page, with this clip showing.');
+        const shown = await this.fusionClip();
+        if (!shown || shown.uid !== clipUid) throw new Error('Show the layout\'s clip on the Fusion page to add or remove layers.');
+    }
+
+    // New layers on top: [{ start, end, values }] (timeline frames). Returns
+    // the new layers, read back.
+    async fusionAdd(clipUid, specs, dataDir, group) {
+        await this.fusionGuard(clipUid);
+        const r = await this.fusionLayout(clipUid, group ? [group] : '*');
+        if (!r.group) throw new Error('This clip has no Text Animator Layout.');
+        const comp = await this.comp(clipUid);
+        const names = await layoutgroup.freeNames(comp, specs.length);
+        await layoutgroup.rebuild(comp, r.group, { add: names.map((tool) => ({ tool })) }, dataDir);
+        await this.fusionRanges(specs.map((s, i) => ({ uid: clipUid + '#' + names[i], start: s.start, end: s.end })), 'Text Animator Layout: new');
+        for (const [i, s] of specs.entries()) {
+            if (s.values && Object.keys(s.values).length) await this.write(clipUid + '#' + names[i], s.values, 'both', 'Text Animator Layout: new layer');
+        }
+        const after = await this.fusionLayout(clipUid);
+        return names.map((n) => after.layers.find((l) => l.tool === n)).filter(Boolean);
+    }
+
+    async fusionRemove(uids, dataDir) {
+        const byClip = new Map();
+        for (const u of uids) {
+            const [c, tool] = String(u).split('#');
+            if (!byClip.has(c)) byClip.set(c, []);
+            byClip.get(c).push(tool);
+        }
+        for (const [clipUid, tools] of byClip) {
+            await this.fusionGuard(clipUid);
+            const all = await this.fusionLayout(clipUid, '*');
+            // Each layout its own rebuild.
+            for (const g of all.groups) {
+                const mine = all.layers.filter((l) => l.group === g);
+                const out = mine.filter((l) => tools.includes(l.tool)).map((l) => l.tool);
+                if (!out.length) continue;
+                if (out.length >= mine.length) throw new Error('A layout keeps one layer at least; delete the group in Fusion to remove it all (' + g + ').');
+                await layoutgroup.rebuild(await this.comp(clipUid), g, { remove: out }, dataDir);
+            }
+        }
+        return true;
+    }
+
+    // A frame of one clip alone (a Fusion layout's clip), as a JPEG.
+    async clipFrame(uid, f, maxDimension) {
+        const it = await this.item(uid);
+        const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+        f = Math.max(s, Math.min(e - 1, f));
+        const off = f - s + Number(await it.GetLeftOffset());
+        const r = await it.ExportFrame(off, { outputType: 'encodedString', encodedImageFormat: 'jpg', maxDimension: maxDimension || 960, quality: 88 });
+        if (!r || !r.success) throw new Error('Resolve could not render the clip: ' + (r && r.error || 'no answer'));
+        return { data: r.data, width: r.width, height: r.height, format: 'jpg' };
+    }
+
     // Turns a clip on or off (it stays where it is).
     async setEnabled(uid, on) {
         const it = await this.item(uid);
@@ -677,16 +930,40 @@ class Timeline {
     }
 
     // Resolve's playhead, as an absolute timeline frame.
+    // Resolve's playhead as a timeline frame. The Fusion page refuses the
+    // timeline's timecode; there it is the shown comp's current frame, mapped
+    // through its clip.
+    async headFrame(tl, fps) {
+        try {
+            return tcToFrame(await tl.GetCurrentTimecode(), fps);
+        } catch (e) {
+            const it = await tl.GetCurrentVideoItem();
+            if (!it || !Number(await it.GetFusionCompCount())) return null;
+            const comp = await it.GetFusionCompByIndex(1);
+            const t = Number(await runLua(comp, 'return comp.CurrentTime'));
+            return Math.round(t) + Number(await it.GetStart()) - Number(await it.GetLeftOffset());
+        }
+    }
+
     async playheadFrame() {
         const { tl } = await this.ctx();
         const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
-        return tcToFrame(await tl.GetCurrentTimecode(), fps);
+        return this.headFrame(tl, fps);
     }
 
     async setPlayhead(f) {
         const { tl } = await this.ctx();
         const fps = parseFps(await tl.GetSetting('timelineFrameRate'));
-        return tl.SetCurrentTimecode(frameToTc(f, fps));
+        try {
+            return await tl.SetCurrentTimecode(frameToTc(f, fps));
+        } catch (e) {
+            // The Fusion page: move the shown comp's current frame instead.
+            const it = await tl.GetCurrentVideoItem();
+            if (!it || !Number(await it.GetFusionCompCount())) throw e;
+            const comp = await it.GetFusionCompByIndex(1);
+            const c = f - Number(await it.GetStart()) + Number(await it.GetLeftOffset());
+            return runLua(comp, 'comp.CurrentTime = ARGS.c; return true', { c });
+        }
     }
 
     // Resolve's viewer does not redraw when a title's comp changes under it

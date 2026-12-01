@@ -17,7 +17,7 @@ function renderLayers() {
         t.textContent = App.label(l);
         const m = document.createElement('div');
         m.className = 'm';
-        m.innerHTML = '<span>V' + l.track + '</span><span>' + App.tc(l.start) + ' · ' + (l.end - l.start) + 'f</span>';
+        m.innerHTML = '<span>' + App.trackLabel(l) + '</span><span>' + App.tc(l.start) + ' · ' + (l.end - l.start) + 'f</span>';
         li.append(t, m);
         li.onclick = (e) => {
             if (e.shiftKey && App.selected.size) {
@@ -140,6 +140,7 @@ async function changeTrack(dir) {
 // subtitles stay as they are. The new titles are loaded and selected, ready
 // for Stack or a layout.
 async function upgradeSubtitles() {
+    if (App.page !== 'edit') { App.status('Upgrade Subtitles works on the Edit page', true); return; }
     let found;
     try { found = await App.call('subtitles'); } catch (e) { App.status(e.message, true); return; }
     if (!found.subs.length) {
@@ -210,7 +211,40 @@ async function del() {
 // Follows the timeline selection: when it changes to something with Text
 // Animator titles in it, they are loaded.
 let lastSel = '';
+// Which page Resolve shows, and on the Fusion page which clip: the panel
+// follows both (App.setPage, App.loadFusion).
+let lastClip = null, lastLayouts = '';
+async function pollPage() {
+    if (App.busy || Stage.drag || Stage.playing || Timebar.drag || !$('modal').classList.contains('hidden') || Layouts.open) return;
+    let p;
+    try { p = await App.call('page'); } catch { return; }
+    const mode = p === 'edit' ? 'edit' : p === 'fusion' ? 'fusion' : 'other';
+    if (mode !== App.page) {
+        await App.setPage(mode);
+        lastClip = App.layout && App.layout.clip ? App.layout.clip.uid : null;
+        lastSel = '';
+        return;
+    }
+    // On the Fusion page: the clip it shows, and the layouts selected in its
+    // node view (a group or a node in one). A new selection loads those; an
+    // empty one keeps what is loaded, as on the Edit page.
+    if (mode === 'fusion' && $('follow').checked) {
+        let w;
+        try { w = await App.call('fusionWatch'); } catch { return; }
+        const sel = (w.selected || []).join('|');
+        if (w.clip !== lastClip) { lastClip = w.clip; lastLayouts = sel; await App.loadFusion(sel ? w.selected : undefined); return; }
+        if (sel && sel !== lastLayouts) { lastLayouts = sel; await App.loadFusion(w.selected); }
+        else if (!sel) lastLayouts = '';
+    }
+}
+
 async function pollSelection() {
+    await pollPage();
+    if (App.page !== 'edit') {
+        // Not while the panel is changing the comp (a rebuild can take seconds).
+        if (!App.busy) { try { await App.refreshResolveFrame(); } catch { /* later */ } }
+        return;
+    }
     // Resolve's playhead is followed either way, for the timing bar.
     if (!$('follow').checked && !App.busy && !Stage.playing && !Stage.drag) { try { await App.refreshResolveFrame(); } catch { /* later */ } return; }
     if (!$('follow').checked || App.busy || Stage.drag || Stage.playing || Timebar.drag || !$('modal').classList.contains('hidden') || Layouts.open) return;
@@ -307,6 +341,18 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('stack').onclick = () => stack();
     $('upgradeSubs').onclick = () => upgradeSubtitles();
     for (const b of document.querySelectorAll('[data-split]')) b.onclick = () => Split.run(b.dataset.split);
+    $('fusionCreate').onclick = async () => {
+        App.status('Creating a Text Animator Layout…');
+        try { const r = await App.call('fusionCreate'); await App.loadFusion(r.groups); } catch (e) { App.status(e.message, true); }
+    };
+    $('fusionReload').onclick = () => App.loadFusion(App.layout && App.layout.groups && App.layout.groups.length ? App.layout.groups : undefined);
+    App.on('page', () => {
+        const f = App.page === 'fusion';
+        $('trackUp').textContent = f ? 'Layer ↑' : 'Track ↑';
+        $('trackDown').textContent = f ? 'Layer ↓' : 'Track ↓';
+        $('trackUp').title = f ? 'Move the selected layers up the stack' : 'Move the selected layers up a track';
+        $('trackDown').title = f ? 'Move the selected layers down the stack' : 'Move the selected layers down a track';
+    });
     initMenus();
     try { const m = localStorage.getItem('ta.alignMode'); if (m) $('alignMode').value = m; } catch { /* per-viewer */ }
     App.emit('alignMode');

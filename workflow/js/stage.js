@@ -614,7 +614,7 @@ const Stage = {
                 c.beginPath(); c.moveTo(cx - 6, cy); c.lineTo(cx + 6, cy); c.moveTo(cx, cy - 6); c.lineTo(cx, cy + 6); c.stroke();
                 c.fillStyle = 'rgba(232,116,59,0.9)';
                 c.font = '11px -apple-system, sans-serif';
-                c.fillText('V' + l.track, X(b.x1) - 3, Y(b.y1) - 7);
+                c.fillText(App.trackLabel(l), X(b.x1) - 3, Y(b.y1) - 7);
             }
         }
         if (App.selected.size && !this.playing) {
@@ -702,13 +702,17 @@ const Stage = {
 
     // Frames are kept per edit (gen), size and kind: the whole timeline, or
     // with Footage off the titles alone.
-    key(f, size) { return (App.showFootage ? 'f' : 't') + App.gen + ':' + f + ':' + size; },
+    key(f, size) { return (App.page === 'fusion' ? 'c' : App.showFootage ? 'f' : 't') + App.gen + ':' + f + ':' + size; },
 
     async frameUrl(f, size) {
         const k = this.key(f, size);
         let url = this.cache.get(k);
         if (url) return url;
-        if (App.showFootage) {
+        if (App.page === 'fusion' && App.layout && App.layout.clip) {
+            // The layout's clip alone: its comp's output.
+            const r = await App.call('clipFrame', { uid: App.layout.clip.uid, frame: f, max: size });
+            url = 'data:image/jpeg;base64,' + r.data;
+        } else if (App.showFootage) {
             const r = await App.call('frame', { frame: f, max: size });
             url = 'data:image/jpeg;base64,' + r.data;
         } else {

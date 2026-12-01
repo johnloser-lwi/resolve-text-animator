@@ -204,3 +204,10 @@ select { width: 100%; }
 .popover .mfoot { font-size: 10px; max-width: 240px; white-space: normal; line-height: 1.35; }
 .popover button { align-self: flex-start; }
 .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-left: 2px; }
+
+/* Which page Resolve shows (App.setPage): each gets its own controls. */
+body[data-page="fusion"] .only-edit, body:not([data-page="fusion"]) .only-fusion { display: none !important; }
+body[data-page="other"] main { opacity: .35; pointer-events: none; }
+.pagebanner { padding: 6px 12px; background: #2a2418; color: #e9c98f; border-bottom: 1px solid var(--line); font-size: 12px; }
+.pagebanner:empty { display: none; }
+.fxscope { margin-bottom: 2px; }

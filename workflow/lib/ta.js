@@ -81,7 +81,9 @@ local styles = __options(t, "textStyle")
 r.fontFamily = fonts[(r.textFont or 0) + 1] or ""
 r.fontStyle = styles[(r.textStyle or 0) + 1] or ""
 -- The effect inside the title's group, if any (effects.js).
-r.effect = t.ParentTool and t.ParentTool:GetData("taPost") or ""
+-- (A layer of a Fusion layout keeps it on its own node.)
+local inLayout = t.ParentTool and string.sub(t.ParentTool.Name, 1, 18) == "TextAnimatorLayout"
+r.effect = t:GetData("taPost") or (not inLayout and t.ParentTool and t.ParentTool:GetData("taPost")) or ""
 -- A counter (counter() below): its settings, while its keys are there.
 r.counter = (t.textString:GetConnectedOutput() ~= nil) and (t:GetData("taCounter") or { keyed = true }) or false
 return r`, { tool: toolName, inputs: schema.INPUTS });
@@ -221,7 +223,21 @@ local function isPost(t) return t ~= nil and string.sub(t.Name, 1, #P) == P end
 local ta = comp:FindTool(ARGS.tool)
 if not ta then error("This title has no " .. tostring(ARGS.tool) .. " node.") end
 local group = ta.ParentTool
-local top = group or ta                       -- what gives the title's picture
+-- A layer of a Fusion layout (lib/layoutgroup.js): its chain runs from its own
+-- node to its MultiMerge input, inside the group; the panel makes and deletes
+-- those nodes by rebuilding the group, and this only wires them.
+local layer = group ~= nil and string.sub(group.Name, 1, 18) == "TextAnimatorLayout"
+-- The whole layout (ARGS.whole): a chain inside the group after its merge, on
+-- the merged picture once; the panel points the group's output at its end.
+local whole = layer and ARGS.whole and true or false
+local mergeT
+if layer then
+  for _, c in pairs(group:GetChildrenList()) do
+    if c:GetAttrs().TOOLS_RegID == "MultiMerge" then mergeT = c end
+  end
+end
+if whole then layer = false end
+local top = whole and mergeT or (layer and ta or (group or ta))     -- what gives the picture
 local function src(t)
   local mi = t:FindMainInput(1)
   local o = mi and mi:GetConnectedOutput()
@@ -231,15 +247,57 @@ local outs = {}
 for _, t in pairs(comp:GetToolList(false)) do
   if t:GetAttrs().TOOLS_RegID == "MediaOut" then outs[#outs + 1] = t end
 end
--- The chain in picture order: back from MediaOut, while the nodes are ours.
+local sinkTool, sinkInput
+if layer then
+  for _, c in pairs(group:GetChildrenList()) do
+    if c:GetAttrs().TOOLS_RegID == "MultiMerge" then
+      for _, inp in pairs(c:GetInputList()) do
+        local id = inp:GetAttrs().INPS_ID
+        if id and id:match("^Layer%d+%.Foreground$") then
+          local o = inp:GetConnectedOutput()
+          local s, n = o and o:GetTool(), 0
+          while isPost(s) and n < 100 do s = src(s); n = n + 1 end
+          if s and s.Name == ta.Name then sinkTool, sinkInput = c, inp end
+        end
+      end
+    end
+  end
+  if not sinkTool then error("This layer is not in its layout's merge.") end
+end
+local function sinkSrc()
+  if layer then local o = sinkInput:GetConnectedOutput(); return o and o:GetTool() or nil end
+  return outs[1] and src(outs[1])
+end
+local function sinkSet(t)
+  if whole then return end
+  if layer then sinkInput:ConnectTo(t:FindMainOutput(1)); return end
+  for _, o in ipairs(outs) do o:FindMainInput(1):ConnectTo(t:FindMainOutput(1)) end
+end
+-- The chain in picture order: back from MediaOut (a layer: its merge
+-- input), while the nodes are ours.
 local function chain()
-  local r, s, n = {}, outs[1] and src(outs[1]), 0
+  if whole then
+    -- Forward from the merge: each next one of ours in the group that takes
+    -- its picture from the last.
+    local r, prev, n = {}, top, 0
+    while n < 100 do
+      local nxt
+      for _, c in pairs(group:GetChildrenList()) do
+        if isPost(c) then local s = src(c); if s and s.Name == prev.Name then nxt = c end end
+      end
+      if not nxt then break end
+      r[#r + 1] = nxt; prev = nxt; n = n + 1
+    end
+    return r
+  end
+  local r, s, n = {}, sinkSrc(), 0
   while isPost(s) and n < 100 do table.insert(r, 1, s); s = src(s); n = n + 1 end
   return r
 end
 -- Our nodes at the top of the comp, and whether any sit inside the group
 -- (put there by an older version of the panel).
 local function posts()
+  if layer or whole then return chain(), false end
   local r, legacy = {}, false
   for _, t in pairs(comp:GetToolList(false)) do
     if isPost(t) then
@@ -251,9 +309,10 @@ end
 local function relink(list)
   local prev = top
   for _, t in ipairs(list) do t:FindMainInput(1):ConnectTo(prev:FindMainOutput(1)); prev = t end
-  for _, o in ipairs(outs) do o:FindMainInput(1):ConnectTo(prev:FindMainOutput(1)) end
+  sinkSet(prev)
 end
-local function label(l) if group then group:SetData("taPost", l) end end
+local function label(l) if layer then ta:SetData("taPost", l) elseif group then group:SetData("taPost", l) end end
+local made_by_panel = layer or whole   -- nodes the panel makes and deletes
 local function named(t, want)
   if comp:FindTool(want) == nil then t:SetAttrs({ TOOLS_Name = want }) end
 end
@@ -262,7 +321,12 @@ local function fresh(base)
   while comp:FindTool(P .. base .. n) do n = n + 1 end
   return P .. base .. n
 end
-local function make(id)
+local function make(id, existing)
+  if made_by_panel then
+    local t = existing and comp:FindTool(existing)
+    if not t then error("The layout has no node " .. tostring(existing) .. " to wire in.") end
+    return t
+  end
   local t = comp:AddTool(id, -32768, -32768)
   if not t then error("Fusion could not make a " .. tostring(id) .. " node. Is that Fuse or plugin installed?") end
   return t
@@ -315,13 +379,15 @@ if op == "read" then
       r[#r + 1] = { name = t.Name, id = a.TOOLS_RegID, bypass = a.TOOLB_PassThrough or false, loose = true }
     end
   end
-  return { nodes = r, legacy = legacy, label = group and group:GetData("taPost") or false }
+  return { nodes = r, legacy = legacy, layer = layer or whole, whole = whole, group = group and group.Name or false,
+    merge = mergeT and mergeT.Name or false,
+    label = (layer and ta:GetData("taPost")) or (not layer and group and group:GetData("taPost")) or false }
 
 elseif op == "add" then
   return change("Add effect node", function()
     local list = chain()
-    local t = make(ARGS.type)
-    named(t, fresh(ARGS.base))
+    local t = make(ARGS.type, ARGS.existing)
+    if not made_by_panel then named(t, fresh(ARGS.base)) end
     list[#list + 1] = t
     relink(list)
     label("Custom")
@@ -334,9 +400,30 @@ elseif op == "remove" then
     local list, keep = chain(), {}
     for _, x in ipairs(list) do if x.Name ~= t.Name then keep[#keep + 1] = x end end
     relink(keep)
-    t:Delete()
+    -- A layout's node goes when the panel rebuilds the group.
+    if not made_by_panel then t:Delete() end
     label(#keep > 0 and "Custom" or nil)
     return true
+  end)
+
+elseif op == "relinkChain" then
+  -- A layout's chain after a rebuild: these nodes, in this order.
+  return change("Effect nodes", function()
+    local list = {}
+    for _, n in ipairs(ARGS.names or {}) do local t = comp:FindTool(n); if t then list[#list + 1] = t end end
+    relink(list)
+    label(#list > 0 and (ARGS.label or "Custom") or nil)
+    return true
+  end)
+
+elseif op == "clear" then
+  -- A layer: its chain taken off the line (the panel deletes it in a rebuild).
+  return change("Remove effect", function()
+    local names = {}
+    for _, t in ipairs(chain()) do names[#names + 1] = t.Name end
+    relink({})
+    label(nil)
+    return names
   end)
 
 elseif op == "move" then
@@ -366,12 +453,14 @@ elseif op == "set" then
   -- takes the effect out.
   return change(ARGS.label and ("Effect: " .. ARGS.label) or "Remove effect", function()
     relink({})
-    local all = posts()
-    for _, t in ipairs(all) do t:Delete() end
+    if not made_by_panel then
+      local all = posts()
+      for _, t in ipairs(all) do t:Delete() end
+    end
     local made = {}
     for _, n in ipairs(ARGS.nodes or {}) do
-      local t = make(n.type)
-      named(t, P .. n.name)
+      local t = make(n.type, n.existing)
+      if not made_by_panel then named(t, P .. n.name) end
       made[n.name] = t
       for _, kv in ipairs(n.values) do pcall(function() t:SetInput(kv[1], kv[2]) end) end
       if n.bypass then t:SetAttrs({ TOOLB_PassThrough = true }) end
@@ -386,7 +475,7 @@ elseif op == "set" then
     if head and tail then
       local hi = (ARGS.headInput and head[ARGS.headInput]) or head:FindMainInput(1)
       hi:ConnectTo(top:FindMainOutput(1))
-      for _, o in ipairs(outs) do o:FindMainInput(1):ConnectTo(tail:FindMainOutput(1)) end
+      sinkSet(tail)
     end
     label(head and ARGS.label or nil)
     local names = {}
@@ -401,6 +490,9 @@ error("Unknown effect step " .. tostring(op))`;
 //   { op: 'add', type, base }            -> the new node's name
 //   { op: 'remove', name } | { op: 'move', name, to } | { op: 'bypass', name, on }
 //   { op: 'set', nodes, head, tail, headInput, label }   a whole template (nodes: [] takes it out)
+//   { op: 'clear' }                      a layer's chain off the line -> its node names
+// On a layer of a Fusion layout, 'add' and 'set' wire nodes the panel has made
+// (existing: their names) and 'remove' leaves the node for the panel to delete.
 //   { op: 'label', label }
 function effects(comp, tool, step) {
     return runLua(comp, FX, Object.assign({ tool }, step), 15000);

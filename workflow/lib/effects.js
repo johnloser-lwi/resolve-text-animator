@@ -162,22 +162,26 @@ function chainIn(comp, tool) {
     const g = findGroup(comp, tool);
     const top = readChain(F.get(comp, 'Tools'), [tool, g && g.key.v].filter(Boolean));
     if (top.length || !g) return top;
-    return readChain(F.get(g.value, 'Tools'), [tool]);
+    const inside = readChain(F.get(g.value, 'Tools'), [tool]);
+    // A Fusion layout's group holds every layer's chain: this layer's line only.
+    return /^TextAnimatorLayout/.test(g.key.v) ? inside.filter((c) => !c.loose) : inside;
 }
 
 // A title's chain as a template: the nodes' own text, without our prefix and
 // without the link to the Text Animator node (made again when applied).
-function templateFrom(compText, tool) {
+// from: start the chain at this node instead (a Fusion layout's merge, for
+// the whole layout's effect).
+function templateFrom(compText, tool, from) {
     const comp = F.parse(compText);
     const g = findGroup(comp, tool);
-    const chain = chainIn(comp, tool);
+    const chain = from && g ? readChain(F.get(g.value, 'Tools'), [from]).filter((c) => !c.loose) : chainIn(comp, tool);
     if (!chain.length) throw new Error('There is no effect on that title to keep.');
     const strip = (n) => (n && n.startsWith(PREFIX) ? n.slice(PREFIX.length) : n);
     const items = chain.map((c) => {
         const node = JSON.parse(JSON.stringify(c.node));
         for (const inp of F.entries(F.get(node, 'Inputs'))) {
             const src = F.text(F.get(inp.value, 'SourceOp'));
-            if (src === tool || (g && src === g.key.v)) F.del(F.get(node, 'Inputs'), inp.key.v);
+            if (src === tool || src === from || (g && src === g.key.v)) F.del(F.get(node, 'Inputs'), inp.key.v);
             else if (src && src.startsWith(PREFIX)) F.set(inp.value, 'SourceOp', F.str(strip(src)));
         }
         return { key: { kind: 'name', v: strip(c.name) }, value: node };
