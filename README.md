@@ -760,6 +760,11 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   Animator Layout/layouts` (`%APPDATA%\Text Animator Layout\layouts` on
   Windows).
 - **Keep on Top** (top right) keeps the panel's window above Resolve's.
+- **Sync** (beside *From Resolve* / *To Resolve*) keeps Resolve's playhead
+  with the panel's, both ways: drag or step in the panel and Resolve's
+  playhead follows (on the Fusion page, the comp's frame, so Fusion's own
+  viewer shows it); move it in Resolve and the panel follows. While the panel
+  plays, Resolve is left alone and catches up when it stops.
 - **Footage** (beside the transport) off: Resolve renders only the titles
   for the stage -- each title clip alone, laid together on black -- and not
   the footage under them, which saves time when the footage is the heavy part

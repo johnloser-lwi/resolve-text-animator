@@ -240,6 +240,12 @@ async function pollPage() {
 
 async function pollSelection() {
     await pollPage();
+    // Sync: what Resolve did since, and the panel's frame after playing.
+    if (Sync.on && !App.busy && !Stage.playing) {
+        try { await App.refreshResolveFrame(); } catch { /* later */ }
+        syncPull();
+        syncPush();
+    }
     if (App.page !== 'edit') {
         // Not while the panel is changing the comp (a rebuild can take seconds).
         if (!App.busy) { try { await App.refreshResolveFrame(); } catch { /* later */ } }
@@ -256,6 +262,46 @@ async function pollSelection() {
             if (ids) await App.load('selection');
         }
     } catch (e) { /* Resolve busy or no timeline: try again later */ }
+}
+
+// Sync: Resolve's playhead kept with the panel's, both ways. The panel's
+// moves go out one at a time, the newest frame winning (a drag sends what
+// Resolve can keep up with); not while the panel plays, which catches up when
+// it stops. Resolve's moves come in through pollSelection
+// (App.refreshResolveFrame, then syncPull).
+const Sync = { on: false, sent: null, busy: false };
+function initSync() {
+    try { Sync.on = localStorage.getItem('ta.syncHead') === '1'; } catch { /* per-viewer */ }
+    $('syncHead').checked = Sync.on;
+    $('syncHead').onchange = () => {
+        Sync.on = $('syncHead').checked;
+        try { localStorage.setItem('ta.syncHead', Sync.on ? '1' : '0'); } catch { /* per-viewer */ }
+        Sync.sent = null;
+        if (Sync.on) syncPush();
+    };
+    App.on('frame', () => syncPush());
+}
+async function syncPush() {
+    if (!Sync.on || Sync.busy || Stage.playing || App.page === 'other' || !App.info) return;
+    if (App.headSource !== 'panel' || App.frame === Sync.sent || App.frame == null) return;
+    Sync.busy = true;
+    const f = App.frame;
+    try {
+        await App.call('playhead', { frame: f });
+        Sync.sent = f;
+        App.resolveFrame = f;   // ours: not a move in Resolve
+    } catch { /* Resolve busy: the next move tries again */ }
+    Sync.busy = false;
+    if (App.frame !== f) syncPush();
+}
+// Resolve's playhead moved there (not by us): the panel goes with it.
+function syncPull() {
+    if (!Sync.on || Sync.busy || Stage.playing || Stage.drag || Timebar.drag) return;
+    if (App.headSource === 'resolve' && App.resolveFrame !== null && App.resolveFrame !== App.frame) {
+        Sync.sent = App.resolveFrame;
+        App.setFrame(App.resolveFrame);
+        Sync.sent = App.frame;
+    }
 }
 
 // The menu bar: a click opens a menu (and, with one open, hovering moves to
@@ -387,6 +433,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('startToHead').onclick = () => Timebar.alignToFrame('start');
     $('endToHead').onclick = () => Timebar.alignToFrame('end');
     $('toResolve').onclick = () => App.call('playhead', { frame: App.frame }).catch((e) => App.status(e.message, true));
+    initSync();
 
     // C held (see the keydown below): the playhead follows the pointer.
     window.addEventListener('keyup', (e) => { if (e.key === 'c' || e.key === 'C') Timebar.skim(false); });
