@@ -704,6 +704,10 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   effects, clip volume or retiming); the sound is then the clock, so a frame
   Resolve is too slow to render is skipped rather than letting the picture
   fall behind.
+- The editing commands sit in a menu bar beside **+ Text**: **Title**
+  (Upgrade Subtitles…, Duplicate, Split, Delete), **Arrange** (Track ↑ / ↓,
+  Stack) and **Layout** (Save Layout…, Place Layout…). A command that needs a
+  selection is greyed out without one.
 - **+ Text** adds a title at the panel's frame on the lowest free track, styled
   like the selected layer; **Duplicate** copies the selection onto free
   tracks; **Track ↑ / ↓** move it. Titles are inserted past the end of the
@@ -720,6 +724,16 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   caption-length title for this. The subtitles are left as they are (turn their track off, or
   delete them, once the titles look right). The new titles are loaded and
   selected, ready for Stack or a layout.
+- **Split** (Title menu) makes one title a title per character, word, line
+  (the rows as drawn, wrapping included) or paragraph (the line breaks), each
+  piece exactly where it was, with the original's look, animation and its
+  own character styling, on the tracks above. The piece a paragraph starts
+  with carries its bullet and number. The panel finds each piece by
+  measuring: it renders the title alone with every other character made
+  transparent (animation, outline, shadow and box off), then moves the new
+  title onto that box. The original is turned off, not deleted. Each piece
+  animates on its own from the clip's start, so a stagger across the
+  original's words is not carried over. It takes a second or two per piece.
 - **Stack** turns titles that follow one another (captions made into titles,
   say) into layers on top of each other: in timeline order, each keeps its
   start and runs to where the last one ends, the first on its own track and

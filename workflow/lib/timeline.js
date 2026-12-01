@@ -659,6 +659,13 @@ class Timeline {
         }
     }
 
+    // Turns a clip on or off (it stays where it is).
+    async setEnabled(uid, on) {
+        const it = await this.item(uid);
+        if (!(await it.SetClipEnabled(!!on))) throw new Error('Resolve would not turn the clip ' + (on ? 'on' : 'off') + '.');
+        return true;
+    }
+
     async remove(uids) {
         const { tl } = await this.ctx();
         const items = [];

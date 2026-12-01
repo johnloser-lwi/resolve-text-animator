@@ -1,6 +1,6 @@
 // Wiring: the toolbar, the layer list, the transport, the keyboard, and
 // following Resolve's timeline selection.
-/* global App, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, $ */
+/* global App, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, Split, $ */
 
 function renderLayers() {
     const ul = $('layerList');
@@ -224,6 +224,31 @@ async function pollSelection() {
     } catch (e) { /* Resolve busy or no timeline: try again later */ }
 }
 
+// The menu bar: a click opens a menu (and, with one open, hovering moves to
+// the next); choosing an item, clicking elsewhere or Escape closes it. Items
+// that need a selection are greyed out without one.
+function initMenus() {
+    const menus = [...document.querySelectorAll('.menu')];
+    const close = () => { for (const m of menus) m.classList.remove('open'); };
+    const open = (m) => { close(); menuNeeds(); m.classList.add('open'); };
+    for (const m of menus) {
+        m.querySelector('.mbtn').onclick = (e) => { e.stopPropagation(); if (m.classList.contains('open')) close(); else open(m); };
+        m.onmouseenter = () => { if (!m.classList.contains('open') && menus.some((x) => x.classList.contains('open'))) open(m); };
+        m.querySelector('.mlist').addEventListener('click', (e) => { e.stopPropagation(); if (e.target.closest('button:not(:disabled)')) close(); });
+    }
+    document.addEventListener('click', close);
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+}
+
+function menuNeeds() {
+    const sel = App.selectedLayers();
+    const clips = new Set(sel.map((l) => l.uid)).size;
+    for (const b of document.querySelectorAll('.mlist [data-need]')) {
+        const need = b.dataset.need;
+        b.disabled = need === 'sel' ? !sel.length : need === 'one' ? sel.length !== 1 : need === 'two' ? clips < 2 : false;
+    }
+}
+
 function typing() {
     const a = document.activeElement;
     return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT');
@@ -281,6 +306,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('trackDown').onclick = () => changeTrack(-1);
     $('stack').onclick = () => stack();
     $('upgradeSubs').onclick = () => upgradeSubtitles();
+    for (const b of document.querySelectorAll('[data-split]')) b.onclick = () => Split.run(b.dataset.split);
+    initMenus();
     $('del').onclick = del;
     $('saveLayout').onclick = () => Layouts.save();
     $('placeLayout').onclick = () => Layouts.pick();

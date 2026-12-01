@@ -21,6 +21,18 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 
 #bar { display: flex; align-items: center; gap: 14px; padding: 7px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .cluster { display: flex; gap: 5px; align-items: center; }
+
+/* The menu bar: the editing commands, under Title, Arrange and Layout */
+.menu { position: relative; }
+.menu.open .mbtn { border-color: var(--accent); color: var(--text); }
+.mlist { display: none; position: absolute; top: calc(100% + 4px); left: 0; min-width: 200px; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px; z-index: 20; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.menu.open .mlist { display: flex; }
+.mlist button { text-align: left; border: none; background: transparent; padding: 5px 10px; border-radius: 4px; white-space: nowrap; }
+.mlist button:hover:not(:disabled) { background: #2c3a57; }
+.mlist button:disabled { opacity: .4; cursor: default; }
+.mlist button[data-split] { padding-left: 20px; }
+.msep { height: 1px; background: var(--line); margin: 4px 2px; }
+.mhead { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; padding: 5px 10px 2px; }
 .status { margin-left: auto; color: var(--dim); max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status.err { color: var(--danger); }
 

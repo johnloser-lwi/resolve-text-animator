@@ -21,18 +21,39 @@
     <button id="undo" title="Undo the panel's last edit, on every layer it changed (⌘Z)">Undo</button>
     <button id="redo" title="Redo (⇧⌘Z)">Redo</button>
   </div>
-  <div class="cluster">
+  <div class="cluster menus">
     <button id="addText" title="A new title at the panel's frame, on a free track">+ Text</button>
-    <button id="upgradeSubs" title="Turn the subtitles selected in Resolve's timeline (or, with none selected, those between the In and Out marks) into Text Animator titles with the same text and timing">Upgrade Subtitles</button>
-    <button id="dupe" title="Copy the selected layers onto free tracks">Duplicate</button>
-    <button id="trackUp" title="Move the selected layers up a track">Track ↑</button>
-    <button id="trackDown" title="Move the selected layers down a track">Track ↓</button>
-    <button id="stack" title="Stack the selected titles: in timeline order, each keeps its start and runs to the last one's end, one track above the other">Stack</button>
-    <button id="del" title="Delete the selected titles from the timeline">Delete</button>
-  </div>
-  <div class="cluster">
-    <button id="saveLayout" title="Save the selected layers as a layout">Save Layout…</button>
-    <button id="placeLayout" title="Place a saved layout at the panel's frame">Place Layout…</button>
+    <div class="menu">
+      <button class="mbtn">Title ▾</button>
+      <div class="mlist">
+        <button id="upgradeSubs" title="Turn the subtitles selected in Resolve's timeline (or, with none selected, those between the In and Out marks) into Text Animator titles with the same text and timing">Upgrade Subtitles…</button>
+        <button id="dupe" data-need="sel" title="Copy the selected layers onto free tracks">Duplicate</button>
+        <div class="msep"></div>
+        <div class="mhead">Split into a title per</div>
+        <button data-split="char" data-need="one" title="A title for each character, each left where it was">Character</button>
+        <button data-split="word" data-need="one" title="A title for each word, each left where it was">Word</button>
+        <button data-split="line" data-need="one" title="A title for each line as drawn, wrapping included">Line</button>
+        <button data-split="para" data-need="one" title="A title for each paragraph (each line break)">Paragraph</button>
+        <div class="msep"></div>
+        <button id="del" data-need="sel" title="Delete the selected titles from the timeline">Delete</button>
+      </div>
+    </div>
+    <div class="menu">
+      <button class="mbtn">Arrange ▾</button>
+      <div class="mlist">
+        <button id="trackUp" data-need="sel" title="Move the selected layers up a track">Track ↑</button>
+        <button id="trackDown" data-need="sel" title="Move the selected layers down a track">Track ↓</button>
+        <div class="msep"></div>
+        <button id="stack" data-need="two" title="Stack the selected titles: in timeline order, each keeps its start and runs to the last one's end, one track above the other">Stack</button>
+      </div>
+    </div>
+    <div class="menu">
+      <button class="mbtn">Layout ▾</button>
+      <div class="mlist">
+        <button id="saveLayout" data-need="sel" title="Save the selected layers as a layout">Save Layout…</button>
+        <button id="placeLayout" title="Place a saved layout at the panel's frame, or apply one to the selected titles">Place Layout…</button>
+      </div>
+    </div>
   </div>
   <div class="cluster">
     <label class="check" title="Keep this window above Resolve"><input type="checkbox" id="onTop"> Keep on Top</label>
@@ -143,6 +164,7 @@
 <script src="mock.js"></script>
 <script src="../../workflow/js/schema.js"></script>
 <script src="../../workflow/js/styles.js"></script>
+<script src="../../workflow/js/split.js"></script>
 <script src="../../workflow/js/easing.js"></script>
 <script src="../../workflow/js/curve.js"></script>
 <script src="../../workflow/js/app.js"></script>
