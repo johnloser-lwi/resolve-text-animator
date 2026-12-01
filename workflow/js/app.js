@@ -182,7 +182,19 @@ const App = {
     // Writes values to layers (all selected by default) and updates the local
     // copy at once, so the inspector and the stage don't wait for Resolve.
     async edit(values, opts = {}) {
-        const keys = opts.perKey ? Object.keys(opts.perKey) : (opts.keys || [...this.selected]);
+        let keys = opts.perKey ? Object.keys(opts.perKey) : (opts.keys || [...this.selected]);
+        // A counting title's text is keyframes: a plain write would add one at
+        // whatever frame Fusion is on. It is changed through Counter instead.
+        const counting = keys.filter((k) => {
+            const l = this.layer(k), v = opts.perKey ? opts.perKey[k] : values;
+            return l && l.values.counter && v && v.textString !== undefined;
+        });
+        if (counting.length) {
+            this.status('That title counts: change its text with Counter… in Quick Effects, or Remove the counter first', true);
+            keys = keys.filter((k) => !counting.includes(k));
+            if (opts.perKey) opts = Object.assign({}, opts, { perKey: Object.fromEntries(keys.map((k) => [k, opts.perKey[k]])) });
+            else opts = Object.assign({}, opts, { keys });
+        }
         if (!keys.length) return;
         if (opts.record !== false) this.record(keys, values, opts);
         for (const k of keys) {

@@ -81,6 +81,8 @@ handle('info', () => timeline.info());
 handle('layers', ({ mode, frame, uids }) => timeline.layers(mode, mode === 'uids' ? uids : frame));
 handle('selectionIds', () => timeline.selectionIds());
 handle('read', ({ key }) => timeline.read(key));
+handle('counter', ({ key, keys, settings }) => timeline.counter(key, keys, settings));
+handle('uncounter', ({ key, text }) => timeline.uncounter(key, text));
 handle('options', ({ key, input }) => timeline.options(key, input));
 handle('frame', ({ frame, max }) => timeline.frame(frame, max));
 handle('bounds', ({ uid, frame }) => timeline.bounds(uid, frame));

@@ -1352,6 +1352,12 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     std::string now;
     _textString->getValue(now);
     if (now == _lastText) return;
+    // Keyed text (a counter) changes on its own from frame to frame: that is
+    // not an edit, and re-mapping the styling to every value would scramble it.
+    if (_textString->getNumKeys() > 0) {
+      _lastText = now;
+      return;
+    }
     std::string enc;
     _textStyles->getValue(enc);
     if (!enc.empty()) {
@@ -2976,7 +2982,9 @@ void TextAnimatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc,
     p->setStringType(OFX::eStringTypeMultiLine);
     p->setHint("The text to draw. Line breaks start new lines.");
     p->setDefault("Text Animator");
-    p->setAnimates(false);
+    // Keyframes are what the layout panel's Counter writes (a held value per
+    // frame); nothing animates it unless something keys it.
+    p->setAnimates(true);
     addParam(page, p);
   }
   {

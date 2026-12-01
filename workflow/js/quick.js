@@ -8,10 +8,12 @@
 //             no movement), Fade / Scale / Blur, Distance, Speed, Easing
 //   Out       Off / Reverse (back the way it came) / Continue (on through) /
 //             Own (its own pad, toggles and easing)
+//   Counter   a number in the text counting from one value to another
+//             (counter.js), written as keys on the Text
 //   Sequence  Next cues the next element to start at the playhead (the
 //             panel's or Resolve's, whichever moved last); Back takes the
 //             last cue off, Clear all of them. Writes the Sequence control.
-/* global App, $, TA_EASING, Inspector, Stage */
+/* global App, $, TA_EASING, Inspector, Stage, Counter */
 (function (root) {
     const E = TA_EASING;
     // Angles are where a unit comes FROM on the way in (y down), and where it
@@ -286,8 +288,36 @@
 
             this.sections = {};
             for (const stage of ['in', 'out']) this.sections[stage] = this.stageSection(stage, h);
-            b.append(this.sections.in.el, this.sections.out.el, this.seqSection(h));
+            b.append(this.sections.in.el, this.sections.out.el, this.counterSection(h), this.seqSection(h));
             this.update();
+        },
+
+        // Counter: the dialog, and a way back.
+        counterSection(h) {
+            const el = h('div', 'qsec');
+            el.appendChild(h('div', 'qhead', 'Counter'));
+            const btns = h('div', 'qseqbtns');
+            this.ctrBtn = h('button', 'qseqnext', 'Counter…');
+            this.ctrBtn.title = 'Make the number in the text count, with text before and after it';
+            this.ctrBtn.onclick = () => Counter.apply();
+            this.ctrRemove = h('button', null, 'Remove');
+            this.ctrRemove.title = 'Stop counting: the text keeps the final value';
+            this.ctrRemove.onclick = () => Counter.remove();
+            btns.append(this.ctrBtn, this.ctrRemove, h('span'));
+            this.ctrInfo = h('div', 'qseqinfo dim');
+            el.append(btns, this.ctrInfo);
+            return el;
+        },
+
+        updateCounter() {
+            if (!this.ctrInfo) return;
+            const s = this.sel();
+            const l = s[0];
+            this.ctrInfo.textContent = l ? Counter.describe(l) + (s.length > 1 ? ' · applies to all ' + s.length + ' layers' : '') : '';
+            this.ctrBtn.textContent = Counter.of(l) ? 'Edit Counter…' : 'Counter…';
+            this.ctrBtn.disabled = !l || !s.every((x) => x.values.textEnable);
+            if (l && !s.every((x) => x.values.textEnable)) this.ctrInfo.textContent = 'Counters need the Text tab\'s own text (Use This Text).';
+            this.ctrRemove.disabled = !s.some((x) => x.values.counter);
         },
 
         // Sequence: Next, Next, Next -- each a cue at the playhead.
@@ -478,6 +508,7 @@
             for (const [id, x] of this.relBtns) { x.classList.toggle('on', (id === 'frame') === toFrame); x.disabled = s.length === 1; }
             for (const [how, x] of this.alignBtns) x.disabled = (how === 'dh' || how === 'dv') && s.length < 3;
             this.updateSeq();
+            this.updateCounter();
             if (!v) return;
             const mixed = (names) => s.some((l) => names.some((n) => JSON.stringify(l.values[n]) !== JSON.stringify(v[n])));
             for (const stage of ['in', 'out']) {
@@ -599,6 +630,7 @@
     };
 
     root.Quick = Quick;
+    root.TA_QUICK_EASES = EASES;
     root.TA_SEQ = Seq;
     root.Side = Side;
 })(this);

@@ -173,6 +173,16 @@ class Timeline {
         return ta.write(await this.comp(uid), tool, values, undo, label);
     }
 
+    async counter(key, keys, settings) {
+        const [uid, tool] = key.split('#');
+        return ta.counter(await this.comp(uid), tool, keys, settings);
+    }
+
+    async uncounter(key, text) {
+        const [uid, tool] = key.split('#');
+        return ta.uncounter(await this.comp(uid), tool, text);
+    }
+
     async read(key) {
         const [uid, tool] = key.split('#');
         return ta.read(await this.comp(uid), tool);

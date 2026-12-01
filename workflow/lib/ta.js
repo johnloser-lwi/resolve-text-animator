@@ -82,6 +82,8 @@ r.fontFamily = fonts[(r.textFont or 0) + 1] or ""
 r.fontStyle = styles[(r.textStyle or 0) + 1] or ""
 -- The effect inside the title's group, if any (effects.js).
 r.effect = t.ParentTool and t.ParentTool:GetData("taPost") or ""
+-- A counter (counter() below): its settings, while its keys are there.
+r.counter = (t.textString:GetConnectedOutput() ~= nil) and (t:GetData("taCounter") or { keyed = true }) or false
 return r`, { tool: toolName, inputs: schema.INPUTS });
     return v;
 }
@@ -120,7 +122,14 @@ local ok, err = pcall(function()
     return nil
   end
   for _, p in ipairs(ARGS.pairs) do
-    if p[1] == "textString" then t:SetInput("textString", p[2]) end
+    if p[1] == "textString" then
+      -- Keyed text (a counter): a plain write would only add a key at
+      -- the comp's current frame.
+      if t.textString:GetConnectedOutput() ~= nil then
+        error("This title counts: change its text with Counter (Quick Effects), or remove the counter first.")
+      end
+      t:SetInput("textString", p[2])
+    end
   end
   if ARGS.font.family or ARGS.font.style then
     if ARGS.font.family then
@@ -141,6 +150,52 @@ end)
 if ARGS.undo == "both" or ARGS.undo == "end" then comp:EndUndo(true) end
 if not ok then error(err) end
 return true`, { tool: toolName, pairs, font, undo, label });
+}
+
+// A counter: the text held at a new value on each frame, as keyframes on the
+// node's Text (the plugin reads its text per frame). keys: [[compTime, text],
+// ...] in time order; settings are kept on the node for the panel to edit
+// later. One Resolve undo step.
+//
+// Text keys are a BezierSpline of Text values, as Fusion animates Text+.
+// Anything there before is replaced. Not yet tried in Resolve: if Fusion will
+// not animate this input, the error says so and nothing is changed.
+function counter(comp, toolName, keys, settings) {
+    return runLua(comp, FIND + `
+local t = __findTA(ARGS.tool)
+if not t then error("no Text Animator node " .. tostring(ARGS.tool)) end
+local before = t:GetInput("textString")
+comp:StartUndo("Counter")
+local ok, err = pcall(function()
+  local inp = t.textString
+  if inp:GetConnectedOutput() ~= nil then inp:ConnectTo(nil) end
+  t:AddModifier("textString", "BezierSpline")
+  if inp:GetConnectedOutput() == nil then error("Fusion would not animate this title's Text (is the plugin up to date?)") end
+  for _, k in ipairs(ARGS.keys) do t:SetInput("textString", k[2], k[1]) end
+  t:SetData("taCounter", ARGS.settings)
+end)
+if not ok then
+  local inp = t.textString
+  if inp:GetConnectedOutput() ~= nil then inp:ConnectTo(nil) end
+  t:SetInput("textString", before)
+end
+comp:EndUndo(true)
+if not ok then error(err) end
+return #ARGS.keys`, { tool: toolName, keys, settings }, 30000);
+}
+
+// Takes a counter off: the keys go, and the Text is left holding `text`.
+function uncounter(comp, toolName, text) {
+    return runLua(comp, FIND + `
+local t = __findTA(ARGS.tool)
+if not t then error("no Text Animator node " .. tostring(ARGS.tool)) end
+comp:StartUndo("Remove counter")
+local inp = t.textString
+if inp:GetConnectedOutput() ~= nil then inp:ConnectTo(nil) end
+t:SetInput("textString", ARGS.text)
+t:SetData("taCounter", nil)
+comp:EndUndo(true)
+return true`, { tool: toolName, text }, 10000);
 }
 
 function rank(n) {
@@ -422,4 +477,4 @@ end
 return r`, {}, 20000);
 }
 
-module.exports = { listTools, describe, read, options, write, effects, nodeControls, nodeWrite, nodeValues, nodeTypes };
+module.exports = { listTools, describe, read, options, write, counter, uncounter, effects, nodeControls, nodeWrite, nodeValues, nodeTypes };

@@ -598,6 +598,23 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
     direction (the centre: no movement), Scale and Blur, Distance, Speed and
     four easings, with Curve… opening the full curve editor. The exit can be
     Off, Reverse (back the way it came), Continue (on through) or Own.
+  - *Counter*: a number in the text that counts, with text around it.
+    *Counter…* asks for the text with `#` where the number goes (`$#M`,
+    `Up #%`, `# subscribers`), From and To, decimals and the thousands
+    separator, when it starts (the playhead) and how many frames it takes,
+    the easing (Linear, Smooth, Snappy, Overshoot -- past the target and
+    back -- or Spring), and *Fixed width*, which pads the number to its
+    widest with figure spaces so centred text does not slide as digits are
+    added. A graph shows the count, with the value at the playhead. It is
+    written as held keyframes on the title's Text, one wherever the text
+    changes; the plugin has no counter of its own and needs none. Click
+    *Edit Counter…* to change it, *Remove* to leave the final value as plain
+    text. A new counter starts from the last one made (From, To, format,
+    length, easing, Fixed width), with the text and the number it counts to
+    taken from the title's own text when there is a number in it. Character styling is kept by position, so it stays put only while
+    the text keeps its length (Fixed width does that). In and Out animate on
+    top; Animate By All or Paragraph suits a counter best, since a digit
+    that appears mid-count appears already settled.
   - *Sequence*: cue the reveal by hand. Put the playhead where the next
     element should start -- on the panel's timing bar or in Resolve's
     timeline, whichever you move last -- and press *Next* (or N): element 1,

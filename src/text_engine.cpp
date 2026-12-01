@@ -1342,6 +1342,13 @@ std::shared_ptr<const TextRaster> renderText(const TextSettings& s, int width, i
     if (it.lineBreak) continue;
     int adv = 0, lsb = 0;
     stbtt_GetGlyphHMetrics(&it.font->info, it.glyph, &adv, &lsb);
+    // A figure space is as wide as a digit and a punctuation space as a full
+    // stop, by definition -- what keeps a padded number the same width while it
+    // counts. A font without them gets the width of the glyph they stand for.
+    if (it.glyph == 0 && (it.cp == 0x2007 || it.cp == 0x2008)) {
+      const int stand = stbtt_FindGlyphIndex(&it.font->info, it.cp == 0x2007 ? '0' : '.');
+      if (stand) stbtt_GetGlyphHMetrics(&it.font->info, stand, &adv, &lsb);
+    }
     it.advance = float(adv) * it.scale + it.tracking * it.emPx;
   }
 

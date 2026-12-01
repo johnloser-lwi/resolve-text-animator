@@ -4,7 +4,7 @@
 (function () {
     const W = 1920, H = 1080;
     const base = { textFont: 0, textStyle: 0, fontFamily: 'Helvetica Neue', fontStyle: 'Bold', textColorRed: 1, textColorGreen: 1, textColorBlue: 1, textColorAlpha: 1,
-        textEnable: 1, sequence: "", textTracking: 0, textLineSpacing: 1, textParagraphSpacing: 0, textAnchorH: 1, textAnchorV: 1, textJustify: 1, textWrap: 0, textStyles: '', enableIn: 1, groupMode: 1, animation: 1,
+        textEnable: 1, sequence: "", counter: false, textTracking: 0, textLineSpacing: 1, textParagraphSpacing: 0, textAnchorH: 1, textAnchorV: 1, textJustify: 1, textWrap: 0, textStyles: '', enableIn: 1, groupMode: 1, animation: 1,
         startTime: 0, duration: 12, stagger: 2, easing: 2, springBounce: 0.25, easeX1: 0.25, easeY1: 0.1, easeX2: 0.25, easeY2: 1, enableOut: 0, linkOut: 1 };
     const store = [
         { key: 'a#TA', uid: 'a', tool: 'TA', name: 'Title', track: 2, start: 0, end: 120, leftOffset: 0, values: Object.assign({}, base, { textString: 'BIG HEADLINE', textSize: 0.14, textCenter: [0.5, 0.62] }) },
@@ -82,6 +82,15 @@
             for (const k of keys || Object.keys(perKey)) Object.assign(store.find((l) => l.key === k).values, perKey ? perKey[k] : values);
             return keys || Object.keys(perKey);
         },
+        // A counter: the keys are kept for a look, and the text shows the last.
+        counter: async ({ key, keys, settings }) => {
+            const l = store.find((x) => x.key === key);
+            window.mockCounterKeys = window.mockCounterKeys || {};
+            window.mockCounterKeys[key] = clone(keys);
+            Object.assign(l.values, { counter: clone(settings), textString: keys[keys.length - 1][1] });
+            return keys.length;
+        },
+        uncounter: async ({ key, text }) => { Object.assign(store.find((x) => x.key === key).values, { counter: false, textString: text }); return true; },
         describe: async () => ({ textFont: { options: ['Helvetica Neue'] } }),
         playheadFrame: async () => window.mockPlayhead,
         onTop: async (on) => { window.mockOnTop = on; return on; },

@@ -43,6 +43,20 @@ button.mixed { border-style: dashed !important; }
 .qmore { font-size: 10px; padding: 0 2px; color: var(--dim); }
 .qbody.qoff { opacity: .35; pointer-events: none; }
 
+/* Counter dialog */
+.crow { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; margin: 7px 0; }
+.crow > label { color: var(--dim); font-size: 11px; }
+.crow label.check { color: var(--text); display: flex; align-items: center; gap: 6px; }
+#modalBody .crow label.check input { width: auto; flex: none; margin: 0; }
+.cpair { display: flex; align-items: center; gap: 6px; }
+.cpair input, .cpair select { flex: 1; min-width: 0; }
+.cpair button { flex: none; padding: 4px 8px; font-size: 11px; }
+.ctc { font-variant-numeric: tabular-nums; }
+.chint { font-size: 10.5px; margin: -3px 0 6px 100px; }
+.cgraph { width: 100%; height: auto; display: block; border-radius: 4px; margin-top: 10px; }
+.cread { font-size: 12px; margin-top: 6px; line-height: 1.5; font-variant-numeric: tabular-nums; white-space: pre-wrap; }
+.cwarn { color: #d9a15a; font-size: 11px; }
+
 /* Sequence */
 .qseqbtns { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 6px; }
 .qseqbtns button { padding: 7px 0; font-size: 12px; }
