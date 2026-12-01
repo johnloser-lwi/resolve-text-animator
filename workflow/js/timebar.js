@@ -200,16 +200,28 @@ const Timebar = {
         // Rows, under the ruler.
         c.save();
         c.beginPath(); c.rect(0, g.ruler, this.W, this.H - g.ruler); c.clip();
-        // Outside the timeline (Manual can show it): shaded.
+        // Outside the timeline (Manual can show it): shaded. (A layout layer
+        // may run past its clip, so only titles stretch this.)
         if (App.info) {
             c.fillStyle = 'rgba(0,0,0,0.35)';
-            const xs = g.x(App.info.start), xe = g.x(Math.max(App.info.end, App.rangeEnd()));
+            const titles = App.layers.filter((l) => !l.fusion);
+            const end = Math.max(App.info.end, ...titles.map((l) => l.end));
+            const xs = g.x(App.info.start), xe = g.x(end);
             if (xs > g.left) c.fillRect(g.left, g.ruler, xs - g.left, this.H - g.ruler);
             if (xe < this.W) c.fillRect(xe, g.ruler, this.W - xe, this.H - g.ruler);
         }
         g.rows.forEach((row, i) => {
             const y = g.rowY(i), h = g.rowH - 3;
             if (y + h < g.ruler || y > this.H) return;
+            // A layout's row: lit only over its clip, so text running past
+            // the clip's ends shows over the shade.
+            const lc = row.layers && row.layers.find((l) => l.fusion && l.clipEnd != null);
+            if (lc) {
+                c.fillStyle = 'rgba(0,0,0,0.35)';
+                const cs = Math.max(g.left, g.x(lc.clipStart)), ce = Math.min(this.W, g.x(lc.clipEnd));
+                if (cs > g.left) c.fillRect(g.left, y - 1, cs - g.left, g.rowH);
+                if (ce < this.W) c.fillRect(Math.max(g.left, ce), y - 1, this.W - Math.max(g.left, ce), g.rowH);
+            }
             c.fillStyle = '#8b8b93';
             c.font = '10px -apple-system, sans-serif';
             c.fillText(row.layers && row.layers[0] ? App.trackLabel(row.layers[0]) : 'V' + row.track, 8, y + h / 2 + 3);

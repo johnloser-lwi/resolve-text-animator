@@ -73,6 +73,9 @@ async function addText() {
     const fps = App.info.fps;
     const start = ref ? ref.start : App.frame || App.info.playhead;
     const length = ref ? ref.end - ref.start : Math.round(fps * 5);
+    // The Edit page's Layout flavour: a layer in the selected layer's layout,
+    // or a new layout clip (a Fusion Composition with a layout in it).
+    const kind = App.page === 'edit' ? $('newKind').value : 'title';
     let values = { textString: 'New Text' };
     if (ref) {
         values = App.copyValues(ref);
@@ -82,9 +85,22 @@ async function addText() {
         values.textCenter = [c[0], Math.max(0.08, c[1] - 0.15)];
     }
     const fromTrack = ref ? Math.max(...App.selectedLayers().map((l) => l.track)) + 1 : 2;
-    App.status('Adding a title…');
+    if (kind === 'layout' && !(ref && ref.fusion)) {
+        App.status('Making a layout clip (Resolve shows the Fusion page for a moment)…');
+        try {
+            const layers = await App.call('add', { newLayout: true, start, length, fromTrack, values });
+            App.layers.push(...layers);
+            App.selected = new Set(layers.map((l) => l.key));
+            App.gen++;
+            App.status('Added a layout clip on V' + (layers[0] ? layers[0].clipTrack : '?'));
+            App.emit('layers'); App.emit('selection'); App.emit('frame');
+        } catch (e) { App.status(e.message, true); }
+        return;
+    }
+    App.status(ref && ref.fusion ? 'Adding a layer to ' + ref.group + '…' : 'Adding a title…');
     try {
-        const layer = await App.call('add', { start, length, fromTrack, values });
+        const into = ref && ref.fusion ? { clip: ref.clip, group: ref.group } : {};
+        const layer = await App.call('add', Object.assign({ start, length, fromTrack, values }, into));
         await carryEffect(ref, layer);
         App.layers.push(layer);
         App.selected = new Set([layer.key]);
@@ -106,7 +122,9 @@ async function duplicate() {
     App.status('Duplicating…');
     try {
         for (const l of sel) {
-            const layer = await App.call('add', { start: l.start, length: l.end - l.start, fromTrack: track, values: App.copyValues(l) });
+            // A layout's layer is duplicated in its own layout.
+            const into = l.fusion ? { clip: l.clip, group: l.group } : {};
+            const layer = await App.call('add', Object.assign({ start: l.start, length: l.end - l.start, fromTrack: track, values: App.copyValues(l) }, into));
             await carryEffect(l, layer);
             added.push(layer);
             track = layer.track + 1;
@@ -475,6 +493,8 @@ window.addEventListener('DOMContentLoaded', async () => {
         $('trackDown').title = f ? 'Move the selected layers down the stack' : 'Move the selected layers down a track';
     });
     initMenus();
+    try { $('newKind').value = localStorage.getItem('ta.newKind') || 'title'; } catch { /* per-viewer */ }
+    $('newKind').onchange = () => { try { localStorage.setItem('ta.newKind', $('newKind').value); } catch { /* per-viewer */ } };
     try { const m = localStorage.getItem('ta.alignMode'); if (m) $('alignMode').value = m; } catch { /* per-viewer */ }
     App.emit('alignMode');
     $('alignMode').onchange = () => App.setAlignMode($('alignMode').value);

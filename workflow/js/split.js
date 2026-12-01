@@ -89,7 +89,9 @@ const Split = {
         try {
             // Where each piece is in the original.
             App.status('Measuring the ' + this.NAMES[mode === 'line' ? 'word' : mode] + 's…');
-            scratch = await App.call('add', { start: l.start, length: len, fromTrack: l.track + 1,
+            // A layout's layer splits within its own layout.
+            const into = l.fusion ? { clip: l.clip, group: l.group } : {};
+            scratch = await App.call('add', { ...into, start: l.start, length: len, fromTrack: l.track + 1,
                 values: Object.assign({}, base, this.QUIET, { textStyles: this.showOnly(per, ranges[0][0], ranges[0][1]) }) });
             const boxes = [];
             for (const [i, [a, b]] of ranges.entries()) {
@@ -129,7 +131,7 @@ const Split = {
                 const bullets = this.bulletsFor(v, cps, a);
                 const pieceText = cps.slice(a, b + 1).join('');
                 const quietOwn = TA_STYLES.serialise(per.slice(a, b + 1).map((f) => Object.assign({}, f || {}, { color: '1 1 1 1' })));
-                const layer = await App.call('add', { start: l.start, length: len, fromTrack: l.track + 1,
+                const layer = await App.call('add', { ...into, start: l.start, length: len, fromTrack: l.track + 1,
                     values: Object.assign({}, base, bullets, this.QUIET, { textString: pieceText, textStyles: quietOwn }) });
                 made.push(layer.uid);
                 const nb = await this.box(layer.uid, frame), ob = boxes[i];

@@ -170,6 +170,8 @@ async function addLayer({ start, length, fromTrack, values }) {
     return layer;
 }
 handle('add', async (args) => {
+    // A new layout clip (+ Text, Layout, on the Edit page): its layers.
+    if (args.newLayout) return timeline.addLayoutClip(args.start, args.length, args.fromTrack, args.values, DATA_DIR);
     // Into a Fusion layout: { clip } names the layout's clip.
     if (args.clip) {
         const [layer] = await timeline.fusionAdd(args.clip, [{ start: args.start, end: args.start + args.length, values: args.values }], DATA_DIR, args.group);
@@ -377,7 +379,10 @@ async function fxLayout(uid, tool, whole, comp, r0, step) {
     const shape = (list, tail) => (whole ? { output: tail || (list.length ? list[list.length - 1] : r0.merge), whole: list } : { place: { [tool]: list } });
     if (step.op === 'read' || step.op === 'bypass' || step.op === 'label') return live(step);
     if (step.op === 'move' && !whole) return live(step);
-    await timeline.fusionGuard(uid);
+    // The rest makes or deletes nodes: where Fusion can (timeline.onFusionPage).
+    return timeline.onFusionPage(uid, () => fxLayoutBuild(comp, r0, step, live, chain, base, shape));
+}
+async function fxLayoutBuild(comp, r0, step, live, chain, base, shape) {
     if (step.op === 'move') {
         // The whole layout's end may change: the group's output follows it.
         const r = await live(step);

@@ -802,6 +802,9 @@ only there, and each page keeps its own Undo.
   active range (the bar in Fusion's Keyframes view), and the plugin times its
   animation from that range's start (the hidden *layerStart* and
   *layerLength*, which the panel keeps in step).
+  A layer may start or end past its clip, as Fusion allows (the rest shows once
+  the clip is extended): the timing bar lights only the clip's span on each
+  layout row, so text running past it shows over the shading.
 - Styling, Quick Effects, the Inspector, the stage, Counter, Split, Stack,
   Duplicate, Delete and Apply to Selected all work on layers as on titles.
   A layer's box comes from the plugin: the panel changes the hidden
@@ -831,7 +834,21 @@ only there, and each page keeps its own Undo.
   (adding or removing effect nodes does the same). Should Fusion not build
   it in time, the group is built again as it was.
   Fusion builds groups from a file only while the Fusion page shows that
-  comp, so adding and removing need that page. The rest works from either.
+  comp, so adding and removing need that page: from the Edit page the panel
+  opens the Fusion page on that clip for a moment, does it, and comes back
+  with the playhead where it was.
+
+**Layouts on the Edit page.** Selecting a Fusion clip that holds a Text
+Animator Layout loads its layers, not the clip: each on a row of its own
+within the clip's track, labelled V<track>·L<n> (V2·A·L1 with several
+layouts). Styling, timing, order, Stack and effect controls work there
+without the Fusion page; adding or deleting layers, Duplicate, Split and
+adding or removing effect nodes hop to it as above. Titles and layout clips
+load together. Beside **+ Text** a choice says what it makes on the Edit
+page: a *Title*, or a *Layout* (a layer in the selected layer's layout; with
+none selected, a new Fusion Composition clip on a free track, without
+rippling, holding a layout whose first layer spans the clip). The choice is
+remembered.
 
 How it talks to Resolve, for whoever changes it: the Workflow Integration
 bridge hands back Fusion comps whose tools have no methods, so every read and

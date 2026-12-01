@@ -34,11 +34,12 @@ const App = {
     pageHistory: {},
 
     // V2 on the Edit page; L2 in a Fusion layout, or A·L2 with several.
+    // On the Edit page a layout clip's layer is V3·L2 (its clip's track).
     trackLabel(l) {
         if (!l) return '';
         if (!l.fusion) return 'V' + l.track;
-        const gs = (this.layout && this.layout.groups) || [];
-        return (gs.length > 1 ? String.fromCharCode(65 + Math.max(0, gs.indexOf(l.group))) + '·' : '') + 'L' + (l.ltrack || l.track);
+        const letter = l.groupCount > 1 ? String.fromCharCode(65 + Math.max(0, l.groupIndex || 0)) + '·' : '';
+        return (this.page !== 'fusion' && l.clipTrack ? 'V' + l.clipTrack + '·' : '') + letter + 'L' + (l.ltrack || l.track);
     },
 
     banner(text) { const b = $('pageBanner'); if (b) b.textContent = text || ''; },
@@ -103,7 +104,7 @@ const App = {
         }
         // A layer's track here counts across the layouts shown; main takes
         // off the tracks below its own layout's.
-        if (name === 'move' && arg && arg.track != null && this.page === 'fusion') {
+        if (name === 'move' && arg && arg.track != null) {
             const l = this.layers.find((x) => x.uid === arg.uid);
             if (l && l.fusion) arg = Object.assign({}, arg, { base: l.base || 0 });
         }
