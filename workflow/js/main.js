@@ -137,16 +137,24 @@ async function duplicate() {
     App.emit('layers'); App.emit('selection'); App.emit('frame');
 }
 
+// A title moves onto the next track that way: trading places with a Text
+// Animator title there, or passing over other clips for the next free track.
+// A layout's layer moves a place in its layout's stack. (Every loaded clip
+// is in the undo step: a title it traded places with goes back too.)
 async function changeTrack(dir) {
     const sel = App.selectedLayers();
     const uids = [...new Set(sel.map((l) => l.uid))];
     const items = uids.map((u) => sel.find((l) => l.uid === u)).sort((a, b) => dir > 0 ? b.track - a.track : a.track - b.track);
-    await App.clipEdit(dir > 0 ? 'Track up' : 'Track down', uids, async () => {
+    const all = [...new Set(App.layers.map((l) => l.uid))];
+    await App.clipEdit(dir > 0 ? 'Track up' : 'Track down', all, async () => {
         try {
+            // (In the direction of travel first: a title traded with is the
+            // one beyond, never a selected one still to go.)
             for (const l of items) {
                 if (l.track + dir < 1) throw new Error('V1 is the lowest track.');
-                await App.call('move', { uid: l.uid, track: l.track + dir });
+                await App.call('move', { uid: l.uid, track: l.track + dir, hop: dir });
             }
+            App.status(dir > 0 ? 'Track up' : 'Track down');
         } catch (e) { App.status(e.message, true); }
     });
 }

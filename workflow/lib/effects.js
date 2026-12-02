@@ -180,9 +180,11 @@ function templateFrom(compText, tool, from) {
     const items = chain.map((c) => {
         const node = JSON.parse(JSON.stringify(c.node));
         for (const inp of F.entries(F.get(node, 'Inputs'))) {
+            // (A plain setting has no SourceOp: kept as it is, whatever `from` is.)
             const src = F.text(F.get(inp.value, 'SourceOp'));
+            if (!src) continue;
             if (src === tool || src === from || (g && src === g.key.v)) F.del(F.get(node, 'Inputs'), inp.key.v);
-            else if (src && src.startsWith(PREFIX)) F.set(inp.value, 'SourceOp', F.str(strip(src)));
+            else if (src.startsWith(PREFIX)) F.set(inp.value, 'SourceOp', F.str(strip(src)));
         }
         return { key: { kind: 'name', v: strip(c.name) }, value: node };
     });
@@ -233,8 +235,10 @@ function templateNodes(text, headInput) {
 }
 
 // Which template a comp file's title carries, if any.
+// (An Edit-page title's node sits in a MacroOperator, a layout's in a group.)
 function effectOf(compText, tool) {
-    const g = findGroup(F.parse(compText), tool);
+    const g = F.entries(F.get(F.parse(compText), 'Tools')).find((it) =>
+        /^(GroupOperator|MacroOperator)$/.test(it.value.ctor) && F.get(F.get(it.value, 'Tools'), tool));
     return g ? (F.text(F.get(F.get(g.value, 'CustomData'), 'taPost')) || null) : null;
 }
 

@@ -90,7 +90,9 @@ end
 `;
 
 // The layout in a comp: { group, merge, source, layers: [{ tool, track,
-// rs, re, pass }] } with track 1 at the bottom, or null when there is none.
+// rs, re, ls, ll, pass }] } with track 1 at the bottom, or null when there is
+// none. rs/re: the active range (end inclusive); ls/ll: the layer start and
+// length the plugin times the animation from.
 const LUA_READ = `
 local function __read(g)
 local p = __parts(g)
@@ -103,6 +105,7 @@ for _, t in ipairs(p.ta) do
   layers[#layers + 1] = { tool = t.Name, track = pos[t.Name] or 0,
     rs = a.TOOLNT_EnabledRegion_Start and a.TOOLNT_EnabledRegion_Start[1] or -${FAR * 10},
     re = a.TOOLNT_EnabledRegion_End and a.TOOLNT_EnabledRegion_End[1] or ${FAR * 10},
+    ls = t:GetInput("layerStart") or -1, ll = t:GetInput("layerLength") or 0,
     pass = a.TOOLB_PassThrough and true or false }
 end
 return { group = g.Name, merge = p.merge and p.merge.Name or false, source = p.source and p.source.Name or false, layers = layers }
@@ -194,6 +197,30 @@ for _, s in ipairs(ARGS.spans) do
 end
 comp:EndUndo(true)
 return true`, { spans, label: label || 'Text Animator Layout' });
+}
+
+// The layers (as find/findAll read them) whose layer start and length no
+// longer match their active range, as setRanges spans that put them back in
+// step. Fusion's own retiming (dragging a range bar in the Keyframes view,
+// the Ctrl-click range commands) moves the range without telling the plugin,
+// which then times the animation from the old start: the entrance plays
+// before the node is on and the text just appears. The range is what Fusion
+// and the panel show, so it wins.
+function outOfStep(layers) {
+    const spans = [];
+    for (const n of layers || []) {
+        const ls = Number(n.ls), ll = Number(n.ll);
+        const always = !(n.rs > -FAR && n.re < FAR);
+        if (always) {
+            if (ls >= 0 || ll > 0) spans.push({ tool: n.tool, cs: null });
+        } else if (n.rs >= 0) {
+            // (before the comp's first frame cannot be said: the plugin reads
+            // a negative start as none)
+            const cs = Math.round(n.rs), ce = Math.round(n.re) + 1;
+            if (ls !== cs || ll !== ce - cs) spans.push({ tool: n.tool, cs, ce });
+        }
+    }
+    return spans;
 }
 
 // Stacking order, bottom first: node names.
@@ -707,4 +734,4 @@ async function freeNames(comp, n) {
     return out;
 }
 
-module.exports = { PREFIX, PREVIEW, PREVIEW_MERGE, FAR, find, findAll, selectedLayouts, preview, previewState, box, setRanges, setOrder, setPass, create, rebuild, freeNames, freeNodeNames, blockOf, dropLayerInputs, setPos };
+module.exports = { PREFIX, PREVIEW, PREVIEW_MERGE, FAR, find, findAll, selectedLayouts, preview, previewState, box, setRanges, outOfStep, setOrder, setPass, create, rebuild, freeNames, freeNodeNames, blockOf, dropLayerInputs, setPos };

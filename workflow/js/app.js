@@ -411,9 +411,15 @@ const App = {
             try { await this.call('length', { uid: t.uid, length: t.end - t.start }); shrank = true; } catch (err) { failed.push(this.label(l) + ': ' + err.message); }
         }
         if (shrank) await this.reload();
+        // Titles that only change place go together, so two that traded
+        // tracks can trade back (main's place).
+        const moves = list.filter((t) => { const l = cur(t.uid); return l && !l.fusion && t.end - t.start === l.end - l.start && (t.start !== l.start || t.track !== l.track); });
+        if (moves.length) {
+            try { await this.call('place', { moves: moves.map((t) => ({ uid: t.uid, start: t.start, track: t.track })) }); } catch (err) { failed.push(err.message); }
+        }
         for (const t of list) {
             const l = cur(t.uid);
-            if (!l) continue;
+            if (!l || moves.includes(t)) continue;
             try {
                 if (t.end - t.start === l.end - l.start) {
                     if (t.start !== l.start || t.track !== l.track) await this.call('move', { uid: t.uid, start: t.start, track: t.track });

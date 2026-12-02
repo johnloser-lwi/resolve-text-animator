@@ -153,8 +153,16 @@ class Timeline {
         }
         const { tl } = await this.ctx();
         let items = [];
+        let titlesOnly = false;
         if (mode === 'selection') {
-            items = listOf(await tl.GetSelectedClips());
+            // Several clips selected: Text Animator titles only. Layouts,
+            // footage, other Fusion comps, audio and subtitles are left out
+            // (one clip on its own may be a layout).
+            for (const it of listOf(await tl.GetSelectedClips())) {
+                const [type] = listOf(await it.GetTrackTypeAndIndex());
+                if (type === 'video') items.push(it);
+            }
+            titlesOnly = items.length > 1;
         } else {
             const n = Number(await tl.GetTrackCount('video'));
             for (let t = 1; t <= n; t++) {
@@ -174,6 +182,9 @@ class Timeline {
             this.items.set(uid, it);
             const tools = await this.toolsOf(it, uid, mode !== 'uids');
             if (!tools.length) continue;
+            // A title's node sits in its title macro; a layout's in a layout
+            // group, a hand-made comp's at the top.
+            if (titlesOnly && !tools.every((t) => t.group && !String(t.group).startsWith(layoutgroup.PREFIX))) continue;
             const d = await this.describeItem(it, uid);
             if (d.trackType && d.trackType !== 'video') continue;
             // A Fusion layout's clip: its layers, the Fusion page's way.
@@ -560,16 +571,110 @@ class Timeline {
 
     // Moves a clip (start frame and/or track). A track that is taken over the
     // new span is refused rather than overwritten.
-    async move(uid, startFrame, track) {
+    // hop (Track up / down: +1 or -1): onto the next track that way. A Text
+    // Animator title there (the only clip in the way, and one that fits where
+    // this one is) trades tracks with it -- the order of a stack of titles;
+    // anything else in the way is passed over for the next free track (a new
+    // one above the top). Returns { swapped: <uid> } after a trade.
+    async move(uid, startFrame, track, hop) {
         const { tl } = await this.ctx();
         const it = await this.item(uid);
         const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
         const [, curTrack] = listOf(await it.GetTrackTypeAndIndex());
-        const ns = startFrame ?? s, nt = track ?? Number(curTrack);
-        if (nt > Number(await tl.GetTrackCount('video'))) await tl.AddTrack('video');
-        if (!(await this.trackFree(tl, nt, ns, ns + (e - s), uid))) throw new Error('V' + nt + ' is taken there.');
+        const ns = startFrame ?? s;
+        let nt = track ?? Number(curTrack);
+        const count = Number(await tl.GetTrackCount('video'));
+        // (Resolve answers a track past the top with an error, not an empty list.)
+        const free = async (t) => t > count || this.trackFree(tl, t, ns, ns + (e - s), uid);
+        if (hop) {
+            if (!(await free(nt))) {
+                const other = await this.swapPartner(tl, nt, ns, ns + (e - s), uid, Number(curTrack));
+                if (other) {
+                    await this.place([{ uid, track: nt }, { uid: other, track: Number(curTrack) }]);
+                    return { swapped: other };
+                }
+            }
+            const first = nt;
+            while (nt >= 1 && !(await free(nt))) nt += hop > 0 ? 1 : -1;
+            if (nt < 1) throw new Error('V' + first + ' and every track below it have other clips there.');
+        } else if (!(await free(nt))) throw new Error('V' + nt + ' is taken there.');
+        while (nt > Number(await tl.GetTrackCount('video'))) await tl.AddTrack('video');
         const ok = await it.SetPosition({ trackIndex: nt, startFrame: ns });
         if (!ok) throw new Error('Resolve refused the move.');
+        return true;
+    }
+
+    // The clip on `track` over [start, end) that a title on `from` can trade
+    // places with: the only one there, a Text Animator title (not a layout),
+    // with room on `from` once the title has left it. Else null.
+    async swapPartner(tl, track, start, end, uid, from) {
+        const inWay = [];
+        for (const it of listOf(await tl.GetItemListInTrack('video', track))) {
+            const id = await it.GetUniqueId();
+            if (id === uid) continue;
+            if (Number(await it.GetStart()) < end && Number(await it.GetEnd()) > start) inWay.push({ it, id });
+        }
+        if (inWay.length !== 1) return null;
+        const { it, id } = inWay[0];
+        this.items.set(id, it);
+        const tools = await this.toolsOf(it, id, true);
+        if (!tools.length || !tools.every((t) => t.group && !String(t.group).startsWith(layoutgroup.PREFIX))) return null;
+        const os = Number(await it.GetStart()), oe = Number(await it.GetEnd());
+        return (await this.trackFree(tl, from, os, oe, uid)) ? id : null;
+    }
+
+    // Puts clips at [{ uid, track, start? }] together. Each goes as soon as
+    // its place is free; clips waiting on each other (two trading tracks)
+    // wait on a spare track added above the top, taken away again after.
+    // Refused, with nothing moved, when a clip not in the set is in the way.
+    async place(moves) {
+        const { tl } = await this.ctx();
+        const mine = new Set(moves.map((m) => String(m.uid)));
+        const count0 = Number(await tl.GetTrackCount('video'));
+        const todo = [];
+        for (const m of moves) {
+            const it = await this.item(m.uid);
+            const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+            const [, t] = listOf(await it.GetTrackTypeAndIndex());
+            const x = { it, uid: String(m.uid), len: e - s, track: Math.round(m.track ?? Number(t)), start: Math.round(m.start ?? s) };
+            if (x.track < 1) throw new Error('V1 is the lowest track.');
+            if (x.track === Number(t) && x.start === s) continue;
+            if (x.track <= count0 && !(await this.trackFree(tl, x.track, x.start, x.start + x.len, mine))) throw new Error('V' + x.track + ' is taken there.');
+            todo.push(x);
+        }
+        const free = async (t, s, e, id) => t > Number(await tl.GetTrackCount('video')) || this.trackFree(tl, t, s, e, id);
+        const spare = [];          // tracks added to wait on
+        try {
+            for (let guard = 0; todo.length && guard < 4 * moves.length + 4; guard++) {
+                const ready = [];
+                for (const x of todo) if (await free(x.track, x.start, x.start + x.len, x.uid)) ready.push(x);
+                for (const x of ready) {
+                    while (x.track > Number(await tl.GetTrackCount('video'))) await tl.AddTrack('video');
+                    if (!(await x.it.SetPosition({ trackIndex: x.track, startFrame: x.start }))) throw new Error('Resolve refused the move.');
+                    todo.splice(todo.indexOf(x), 1);
+                }
+                if (ready.length || !todo.length) continue;
+                // Everyone waits on someone: the first steps onto a spare track.
+                const x = todo[0];
+                const [, t] = listOf(await x.it.GetTrackTypeAndIndex());
+                if (spare.includes(Number(t))) throw new Error('Could not untangle those moves.');
+                const s = Number(await x.it.GetStart());
+                let st;
+                for (const k of spare) if (await this.trackFree(tl, k, s, s + x.len, x.uid)) { st = k; break; }
+                if (st === undefined) {
+                    await tl.AddTrack('video');
+                    st = Number(await tl.GetTrackCount('video'));
+                    spare.push(st);
+                }
+                if (!(await x.it.SetPosition({ trackIndex: st, startFrame: s }))) throw new Error('Resolve refused the move.');
+            }
+            if (todo.length) throw new Error('Could not untangle those moves.');
+        } finally {
+            // The spare tracks, empty again, go (from the top down).
+            for (const k of spare.sort((a, b) => b - a)) {
+                try { if (!listOf(await tl.GetItemListInTrack('video', k)).length) await tl.DeleteTrack('video', k); } catch { /* left */ }
+            }
+        }
         return true;
     }
 
@@ -795,6 +900,12 @@ class Timeline {
             groups = await layoutgroup.findAll(comp, sel.length ? sel : null);
         }
         if (!groups.length) return { clip: c, group: null, groups: [], layers: [], preview };
+        // Layers retimed in Fusion itself: the plugin is told their new start
+        // and length, or their animation plays before they are on.
+        const stale = layoutgroup.outOfStep(groups.flatMap((g) => (Array.isArray(g.layers) ? g.layers : [])));
+        if (stale.length) {
+            try { await layoutgroup.setRanges(comp, stale, 'Text Animator Layout: match timing to Fusion'); } catch { /* read-only comp: shown as it is */ }
+        }
         const toTl = (cf) => cf + c.start - c.leftOffset;
         const layers = [];
         let base = 0;

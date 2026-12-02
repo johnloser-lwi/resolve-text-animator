@@ -539,7 +539,9 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
 
 - **Layers** are Text Animator Titles on the timeline, one per track. With
   *Follow selection* on, the panel loads whatever titles you select in the
-  timeline; *Load at Frame* loads every title under Resolve's playhead and
+  timeline. With several clips selected it takes the Text Animator Titles
+  alone and leaves out everything else (footage, audio, other Fusion comps,
+  and layout clips, which load only when selected on their own); *Load at Frame* loads every title under Resolve's playhead and
   grabs that frame as the reference.
 - **The reference** is a frame from Resolve without the Text Animator titles
   (the footage and other clips under them), shown behind the stage to lay out
@@ -717,7 +719,10 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   selection is greyed out without one.
 - **+ Text** adds a title at the panel's frame on the lowest free track, styled
   like the selected layer; **Duplicate** copies the selection onto free
-  tracks; **Track ↑ / ↓** move it. Titles are inserted past the end of the
+  tracks; **Track ↑ / ↓** move it a track up or down: onto a Text Animator
+  title there it trades places with it (the order of a stack of titles);
+  past any other clip in the way to the next free track (a new track above
+  the top). Undo puts a trade back too. Titles are inserted past the end of the
   timeline and then moved into place, so nothing on the timeline ripples, and
   your In/Out marks and playhead are put back.
 - **Upgrade Subtitles** turns subtitles into Text Animator titles with the
@@ -805,7 +810,12 @@ only there, and each page keeps its own Undo.
   bottom; *Layer ↑ / ↓* reorder it), its time on the timing bar is the node's
   active range (the bar in Fusion's Keyframes view), and the plugin times its
   animation from that range's start (the hidden *layerStart* and
-  *layerLength*, which the panel keeps in step).
+  *layerLength*, which the panel keeps in step). A range changed in Fusion
+  itself (dragging the bar in the Keyframes view) does not reach the plugin,
+  which would play the entrance before the node is on, so the text just
+  appears: the panel puts the two back in step whenever it reads the layout
+  (one undo step, *match timing to Fusion*). Until it does, such a layer
+  renders with its old timing.
   A layer may start or end past its clip, as Fusion allows (the rest shows once
   the clip is extended): the timing bar lights only the clip's span on each
   layout row, so text running past it shows over the shading.
