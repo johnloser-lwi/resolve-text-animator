@@ -68,6 +68,33 @@ class Timeline {
         return { resolve, project, tl };
     }
 
+    // Resolve 21.2.1 or later. From there a script trims any clip to any
+    // length (SetStart, SetEnd), the offset calls answer only for media, and
+    // ExportFrame counts a title's frames from where the clip starts.
+    async trimsFreely() {
+        if (this.freeTrims === undefined) {
+            const v = listOf(await (await this.getResolve()).GetVersion()).map(Number);
+            const [a, b, c] = [v[0] || 0, v[1] || 0, v[2] || 0];
+            this.freeTrims = a > 21 || (a === 21 && (b > 2 || (b === 2 && c >= 1)));
+        }
+        return this.freeTrims;
+    }
+
+    // The frame of its source or comp a clip starts on: how much of its head
+    // is trimmed off. A title's or Fusion comp's is its comp's first frame
+    // (the offset calls do not answer for those from 21.2.1).
+    async leftOffset(it) {
+        if ((await this.trimsFreely()) && !(await it.GetMediaPoolItem()) && Number(await it.GetFusionCompCount()) > 0) {
+            return Number(await runLua(await it.GetFusionCompByIndex(1), 'return comp:GetAttrs().COMPN_GlobalStart'));
+        }
+        return Number(await it.GetLeftOffset());
+    }
+
+    // The frame number ExportFrame takes for timeline frame f of a clip.
+    async exportOffset(it, start, f) {
+        return f - start + ((await this.trimsFreely()) ? 0 : Number(await it.GetLeftOffset()));
+    }
+
     // The timeline's frame rate and whether its timecode drops frames.
     async rate(tl) {
         if (!tl) ({ tl } = await this.ctx());
@@ -119,7 +146,7 @@ class Timeline {
             trackType: type,
             start: Number(await item.GetStart()),
             end: Number(await item.GetEnd()),
-            leftOffset: Number(await item.GetLeftOffset()),
+            leftOffset: await this.leftOffset(item),
         };
     }
 
@@ -158,9 +185,11 @@ class Timeline {
             // Several clips selected: Text Animator titles only. Layouts,
             // footage, other Fusion comps, audio and subtitles are left out
             // (one clip on its own may be a layout).
+            // (Selected transitions come too, from 21.2.1.)
+            const withTransitions = await this.trimsFreely();
             for (const it of listOf(await tl.GetSelectedClips())) {
                 const [type] = listOf(await it.GetTrackTypeAndIndex());
-                if (type === 'video') items.push(it);
+                if (type === 'video' && !(withTransitions && (await it.GetType()) === 'transition')) items.push(it);
             }
             titlesOnly = items.length > 1;
         } else {
@@ -290,7 +319,7 @@ class Timeline {
         const it = await this.item(uid);
         const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
         if (f < s || f >= e) return null;
-        const off = f - s + Number(await it.GetLeftOffset());
+        const off = await this.exportOffset(it, s, f);
         const r = await it.ExportFrame(off, { outputType: 'encodedString', encodedImageFormat: 'png', maxDimension: size || 480 });
         if (!r || !r.success) return null;
         const img = nativeImage.createFromBuffer(Buffer.from(r.data, 'base64'));
@@ -327,7 +356,8 @@ class Timeline {
         const clips = [];
         for (const u of uids) {
             const it = await this.item(u);
-            clips.push({ it, s: Number(await it.GetStart()), e: Number(await it.GetEnd()), lo: Number(await it.GetLeftOffset()) });
+            const s = Number(await it.GetStart());
+            clips.push({ it, s, e: Number(await it.GetEnd()), lo: await this.exportOffset(it, s, s) });
         }
         const out = [];
         for (const f of frames) {
@@ -500,7 +530,9 @@ class Timeline {
     // duration is loaded for the insert, and the user's are loaded back; both
     // presets are then deleted. Should anything fail, the insert still runs
     // with the user's own setting.
+    // Not needed from 21.2.1 (trimsFreely): the insert runs as it is.
     async withLongTitles(fn) {
+        if (await this.trimsFreely()) return fn();
         const resolve = await this.getResolve();
         const MINE = 'Text Animator Layout - yours', LONG = 'Text Animator Layout - long titles';
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-prefs-'));
@@ -554,14 +586,16 @@ class Timeline {
         }
     }
 
-    // Where a clip is and how far its end can move by trimming. Resolve gives
-    // every title a nominal source as long as the Standard Generator Duration
-    // (5 s by default) and its scripting only trims within it: the right
-    // offset cannot go below 0 (main.js resize says so).
+    // Where a clip is and how far its end can move by trimming: any length
+    // from Resolve 21.2.1. Before that Resolve gives every title a nominal
+    // source as long as the Standard Generator Duration (5 s by default) and
+    // its scripting only trims within it: the right offset cannot go below 0
+    // (main.js resize says so).
     async span(uid) {
         const it = await this.item(uid);
         const [, track] = listOf(await it.GetTrackTypeAndIndex());
-        return { start: Number(await it.GetStart()), end: Number(await it.GetEnd()), track: Number(track), right: Number(await it.GetRightOffset()) };
+        return { start: Number(await it.GetStart()), end: Number(await it.GetEnd()), track: Number(track),
+            right: (await this.trimsFreely()) ? Infinity : Number(await it.GetRightOffset()) };
     }
 
     async isFree(track, start, end, ignoreUid) {
@@ -590,7 +624,7 @@ class Timeline {
             if (!(await free(nt))) {
                 const other = await this.swapPartner(tl, nt, ns, ns + (e - s), uid, Number(curTrack));
                 if (other) {
-                    await this.place([{ uid, track: nt }, { uid: other, track: Number(curTrack) }]);
+                    await this.placeAll([{ uid, track: nt }, { uid: other, track: Number(curTrack) }]);
                     return { swapped: other };
                 }
             }
@@ -627,7 +661,7 @@ class Timeline {
     // its place is free; clips waiting on each other (two trading tracks)
     // wait on a spare track added above the top, taken away again after.
     // Refused, with nothing moved, when a clip not in the set is in the way.
-    async place(moves) {
+    async placeAll(moves) {
         const { tl } = await this.ctx();
         const mine = new Set(moves.map((m) => String(m.uid)));
         const count0 = Number(await tl.GetTrackCount('video'));
@@ -767,14 +801,16 @@ class Timeline {
         const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
         const [, track] = listOf(await it.GetTrackTypeAndIndex());
         if (length > e - s && !(await this.trackFree(tl, Number(track), e, s + length, uid))) throw new Error('Something is in the way on V' + track + '.');
-        const right = Number(await it.GetRightOffset());
-        const ok = await it.SetRightOffset(right - (length - (e - s)));
+        // (SetEnd overwrites what it runs over; the room was checked above.)
+        const ok = (await this.trimsFreely()) ? await it.SetEnd(s + length)
+            : await it.SetRightOffset(Number(await it.GetRightOffset()) - (length - (e - s)));
         if (!ok) throw new Error('Resolve refused the new length.');
         return true;
     }
 
     // A new start with the end where it is: Resolve's scripting cannot trim a
-    // clip's head, so the clip moves and its length makes up the difference.
+    // clip's head before 21.2.1, so the clip moves and its length makes up the
+    // difference (kept since: keyframes stay with the clip's start).
     // Longer: move first (into the free space on the left), then lengthen back
     // over its own old span. Shorter: shorten first, then move.
     async trimStart(uid, newStart) {
@@ -1163,7 +1199,7 @@ class Timeline {
         const it = await this.item(uid);
         const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
         f = Math.max(s, Math.min(e - 1, f));
-        const off = f - s + Number(await it.GetLeftOffset());
+        const off = await this.exportOffset(it, s, f);
         const r = await it.ExportFrame(off, { outputType: 'encodedString', encodedImageFormat: 'jpg', maxDimension: maxDimension || 960, quality: 88 });
         if (!r || !r.success) throw new Error('Resolve could not render the clip: ' + (r && r.error || 'no answer'));
         return { data: r.data, width: r.width, height: r.height, format: 'jpg' };
@@ -1198,7 +1234,7 @@ class Timeline {
             if (!it || !Number(await it.GetFusionCompCount())) return null;
             const comp = await it.GetFusionCompByIndex(1);
             const t = Number(await runLua(comp, 'return comp.CurrentTime'));
-            return Math.round(t) + Number(await it.GetStart()) - Number(await it.GetLeftOffset());
+            return Math.round(t) + Number(await it.GetStart()) - (await this.leftOffset(it));
         }
     }
 
@@ -1218,7 +1254,7 @@ class Timeline {
             const it = await tl.GetCurrentVideoItem();
             if (!it || !Number(await it.GetFusionCompCount())) throw e;
             const comp = await it.GetFusionCompByIndex(1);
-            const c = f - Number(await it.GetStart()) + Number(await it.GetLeftOffset());
+            const c = f - Number(await it.GetStart()) + (await this.leftOffset(it));
             return runLua(comp, 'comp.CurrentTime = ARGS.c; return true', { c });
         }
     }

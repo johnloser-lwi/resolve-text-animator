@@ -695,9 +695,9 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   here are each one step of the panel's Undo. Drag a
   clip to move it in time, its right edge to change its length, its left edge
   to change where it starts with its end staying put (the clip is moved and
-  its length set to match, as Resolve's scripting cannot trim a head; the
-  entrance, timed from the start, moves with it), the ruler to scrub.
-  Resolve gives every title a nominal source as long as its Standard
+  its length set to match; the entrance and any keyframes, timed from the
+  start, move with it), the ruler to scrub. From Resolve 21.2.1 a title can be
+  made any length. Before that, Resolve gives every title a nominal source as long as its Standard
   Generator Duration when it was inserted (5 s by default), and its
   scripting can only trim a title within that. So the panel inserts its
   titles (+ Text, Duplicate, Place Layout) with that preference set to an
@@ -750,9 +750,9 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   say) into layers on top of each other: in timeline order, each keeps its
   start and runs to where the last one ends, the first on its own track and
   each after it on the next free track above. Then lay them out together, by
-  hand or with *Apply to Selected* below. Undo puts them back. A title only
-  gets as long as the generator length it was made with (an hour for titles
-  the panel makes).
+  hand or with *Apply to Selected* below. Undo puts them back. Before
+  Resolve 21.2.1 a title only gets as long as the generator length it was made
+  with (an hour for titles the panel makes).
 - **Save Layout… / Place Layout…** save the selected layers (look, animation,
   position, timing and stacking) and place them again at any frame, on any
   timeline. Saving also records the layers coming in, each rendered alone on

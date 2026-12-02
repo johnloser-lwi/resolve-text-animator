@@ -98,7 +98,7 @@ handle('frame', ({ frame, max }) => timeline.frame(frame, max));
 handle('bounds', ({ uid, frame, size }) => (isLayer(uid) ? timeline.fusionBox(uid) : timeline.bounds(uid, frame, size)));
 handle('enable', ({ uid, on }) => (isLayer(uid) ? timeline.fusionEnable(uid, on) : timeline.setEnabled(uid, on)));
 handle('move', ({ uid, start, track, base, hop }) => (isLayer(uid) ? timeline.fusionMove(uid, start, track, base) : timeline.move(uid, start, track, hop)));
-handle('place', ({ moves }) => timeline.place(moves));
+handle('place', ({ moves }) => timeline.placeAll(moves));
 handle('length', ({ uid, length }) => (isLayer(uid) ? timeline.fusionResize(uid, null, length) : resize(uid, null, length)));
 handle('stack', ({ uids }) => (uids.some(isLayer) ? timeline.fusionStack(uids) : timeline.stack(uids)));
 handle('subtitles', () => timeline.subtitles());
@@ -181,7 +181,8 @@ handle('add', async (args) => {
     return addLayer(args);
 });
 
-// A title's new start and/or length. Resolve gives every title a nominal
+// A title's new start and/or length: any length from Resolve 21.2.1. Before
+// that, Resolve gives every title a nominal
 // source as long as its Standard Generator Duration when it was inserted (5 s
 // by default; an hour for titles the panel inserts, timeline.withLongTitles),
 // and its scripting trims only within it (timeline.span): past that it
