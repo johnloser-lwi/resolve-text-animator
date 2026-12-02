@@ -79,7 +79,10 @@ load unsigned code), `build/segtest` and `build/metaltest`.
 Both build scripts first run `tools/check_panel.py`, which compares the layout
 panel (`workflow/`) with the plugin: every plugin control must be in the
 panel's `js/schema.js` or listed as left out on purpose, and the defaults Quick
-Effects resets to must be the plugin's. A plugin change the panel has not
+Effects resets to must be the plugin's. The panel's preview engine must be
+built from the same core: after a change to it, run `tools/engine/build.sh`
+(needs Emscripten, `brew install emscripten`; the result is kept in the
+repository). A plugin change the panel has not
 caught up with stops the build with a list of what to fix. On the Mac,
 `build.sh` then installs the panel (`./install.sh --panel`; `--no-panel` skips
 it), so the panel is never left behind the plugin; `install.ps1` installs it on
@@ -707,18 +710,20 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   limit of an older title is refused with a note saying so: drag its edge in
   Resolve's own timeline instead, and the panel follows. A dashed line marks Resolve's own playhead, which is where Place
   Layout puts a layout's first animation. Space plays from the panel's frame
-  (at full speed once a frame has been rendered). With *Sound* on, the audio
-  clips under the titles play too, from their media files (no Fairlight
-  effects or clip volume; a sped-up or slowed clip plays at its speed); the
-  sound is then the clock, so a frame Resolve is too slow to render is
-  skipped rather than letting the picture fall behind. Timecode follows the
+  (at full speed once a frame has been rendered). With *Sound* on (below
+  the timing bar), the audio clips under the titles play too, from their media files (no Fairlight
+  effects or clip volume; a sped-up or slowed clip plays at its speed). The
+  slider beside it plays them louder or quieter, from -12 to +30 dB, for a
+  quiet recording: only in the panel, kept per timeline, with a limiter above
+  0 dB. With sound, the sound is the clock, so a frame Resolve is too slow to
+  render is skipped rather than letting the picture fall behind. Timecode follows the
   timeline: drop-frame (`;`) on a 29.97 or 59.94 timeline with drop frame on.
 - The editing commands sit in a menu bar beside **+ Text**: **Title**
   (Upgrade Subtitles…, Duplicate, Split, Delete), **Arrange** (Track ↑ / ↓,
   Stack) and **Layout** (Save Layout…, Place Layout…). A command that needs a
   selection is greyed out without one.
-- **+ Text** adds a title at the panel's frame on the lowest free track, styled
-  like the selected layer; **Duplicate** copies the selection onto free
+- **+ Text** adds a title at Resolve's playhead (in Design, at the design's
+  own) on the lowest free track, styled like the selected layer; **Duplicate** copies the selection onto free
   tracks; **Track ↑ / ↓** move it a track up or down: onto a Text Animator
   title there it trades places with it (the order of a stack of titles);
   past any other clip in the way to the next free track (a new track above
@@ -779,9 +784,36 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   the footage under them, which saves time when the footage is the heavy part
   (effects, big or RAW media). The text still updates and plays, and the
   grabbed reference stands in for the footage.
+- **Design** (top left) is a mode for designing first and making titles after.
+  Nothing is made in Resolve while you work: the stage is drawn in the window
+  by the plugin's own code (compiled for the browser, `tools/engine`), so
+  fonts, sizes, positions and animation change at once. A design belongs to the
+  timeline open in Resolve and has its time, sound and reference, so titles can
+  be placed roughly where they are wanted. The stage, the timing bar, Quick
+  Effects, the Inspector, Split, Stack and saved layouts work as on the
+  timeline, with an Undo of the design's own; effects and counters come after.
+  **Place at Playhead** (with the Edit page open) makes the selected titles --
+  or all of them -- Text Animator Titles in Resolve: the first starts at
+  Resolve's playhead and the others keep their distance from it, each on its
+  own track in the design or the next free one above (from V2 up). The design
+  stays open and as it is, to change and place again somewhere else. It is
+  kept per timeline; pressing *Design* again goes back to the timeline.
+- **Fast** (beside the transport) draws the stage the same way for titles
+  already in Resolve, over the reference or black: edits still go to Resolve,
+  but nothing waits for its render. Footage, Fusion effects and other nodes
+  are not shown. The picture is 960 pixels wide while something moves and
+  full size (up to 1920) at rest.
 - **Undo / Redo** in the panel (⌘Z, ⇧⌘Z) take back a whole edit on every layer
   it touched. Resolve's own undo keeps one step per title, so there the same
   edit to five layers takes five Cmd-Z.
+- **Shortcuts** (Ctrl for ⌘ and Alt for ⌥ on Windows; not while text is being
+  typed): T a new title, ⌘D duplicate, Delete or ⌫ delete (it asks first for
+  titles in Resolve: Enter deletes, Esc does not), ⌥↑ / ⌥↓ a track (a layer, in
+  a layout) up or down, ⌘A all, ⇧⌘A or Esc none, Enter edit the text, arrows
+  nudge (Shift: ten pixels), Space play, , and . a frame back or on (Shift:
+  ten), N / ⇧N Sequence's Next and Back, Z fit the timing bar, hold C to skim,
+  ⌘Z / ⇧⌘Z undo and redo. Hold ⌘ (Ctrl on Windows) while dragging any slider
+  to move it slowly.
 
 **On the Fusion page.** The panel follows the page Resolve shows: the Edit
 page works as above; on the Fusion page it works on a **Text Animator Layout**
@@ -870,7 +902,9 @@ write of a Text Animator node runs as Lua inside the comp (`comp.Execute`),
 which finishes after the call returns; results come back through
 `comp:SetData` / `comp.GetData` (`workflow/lib/fusion.js`). Frames come from
 `Timeline.ExportFrame`, a layer's box from `TimelineItem.ExportFrame` of that
-clip alone. The panel logs to `~/Library/Logs/Text Animator Layout/panel.log`.
+clip alone. Design's and Fast's come from `workflow/engine/ta-engine.js`, the
+plugin's core in WebAssembly; the main process lists the installed fonts with
+it and hands the window the files it draws with. The panel logs to `~/Library/Logs/Text Animator Layout/panel.log`.
 
 ## Layout
 
@@ -886,12 +920,15 @@ clip alone. The panel logs to `~/Library/Logs/Text Animator Layout/panel.log`.
 | `src/plugin.cpp` | OFX glue: params, render dispatch |
 | `src/preset_io*` | preset folder and the native Save/Load dialogs (Win32, AppKit) |
 | `mac/` | the bundle's `Info.plist` template |
+| `src/title.*` | the controls, read by name, to a frame: shared by the plugin and the panel's preview engine |
 | `src/text_engine.*` | the Text tab: fonts, layout, drawing, character styling, exact segmentation |
 | `tools/texttest.cpp` | the Text tab's engine outside Resolve |
 | `fusion/` | the Text Animator Title, a Fusion title (a group); `tools/make_title_macro.py` writes it |
 | `skills/` | the Claude skill that styles and animates a title from a description |
 | `workflow/` | the Text Animator Layout panel, a Workflow Integration (Electron): `lib/` talks to Resolve, `js/` is the window |
 | `tools/stagecheck/` | the panel's window against a stand-in for Resolve, to try the stage in a browser |
+| `tools/engine/` | the panel's preview engine, built from the core into `workflow/engine/` |
+| `tools/enginecheck/` | the preview engine against frames Resolve rendered of the same titles (`node tools/enginecheck/serve.js`); the frames go in `build/enginecheck/` |
 | `tools/check_panel.py` | checks the panel against the plugin's controls and defaults; run by both build scripts |
 | `tools/easingdump.cpp`, `tools/curvecheck/` | the plugin's easing curves as JSON, and a page that checks the panel's curve editor against them |
 | `src/button_row.h` | Resolve's undocumented button row, used for the Inspector tabs (from Multi Transform) |

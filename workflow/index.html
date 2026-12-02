@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' file: blob:; style-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; media-src 'self' file: blob:; style-src 'self' 'unsafe-inline'">
 <title>Text Animator Layout</title>
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/quick.css">
@@ -10,6 +10,10 @@
 <body>
 <header id="bar">
   <div class="cluster">
+    <button id="design" title="Design mode: lay out and animate titles here, against this timeline's time and sound, with nothing made in Resolve until you place them. Press again to go back to the timeline (the design is kept)">Design</button>
+    <button id="designPlace" class="only-design primary" title="Make the selected titles (or all of them) in Resolve's timeline: the first starts at Resolve's playhead, the others keep their distance from it, on free tracks. The design stays, to change and place again">Place at Playhead</button>
+  </div>
+  <div class="cluster not-design">
     <button id="loadSel" class="only-edit" title="Load the Text Animator titles selected in the timeline">Load Selected</button>
     <button id="loadHead" class="only-edit" title="Load every Text Animator title under Resolve's playhead, and grab that frame as a reference">Load at Frame</button>
     <button id="fusionCreate" class="only-fusion primary" title="Put a Text Animator Layout group in the comp the Fusion page shows: a node per layer, stacked by a MultiMerge, wired in front of MediaOut">Create Text Animator Layout</button>
@@ -21,16 +25,16 @@
     <button id="redo" title="Redo (⇧⌘Z)">Redo</button>
   </div>
   <div class="cluster menus">
-    <button id="addText" title="A new title at the panel's frame, on a free track">+ Text</button>
-    <select id="newKind" class="only-edit" title="What + Text makes on the Edit page: a Text Animator Title clip, or a layout -- a Fusion Composition holding a Text Animator Layout group (a layer in it, with a layout layer selected)">
+    <button id="addText" title="A new title at Resolve's playhead (in Design, at the design's own), on a free track (T)">+ Text</button>
+    <select id="newKind" class="only-edit not-design" title="What + Text makes on the Edit page: a Text Animator Title clip, or a layout -- a Fusion Composition holding a Text Animator Layout group (a layer in it, with a layout layer selected)">
       <option value="title">Title</option>
       <option value="layout">Layout</option>
     </select>
     <div class="menu">
       <button class="mbtn">Title ▾</button>
       <div class="mlist">
-        <button id="upgradeSubs" class="only-edit" title="Turn the subtitles selected in Resolve's timeline (or, with none selected, those between the In and Out marks) into Text Animator titles with the same text and timing">Upgrade Subtitles…</button>
-        <button id="dupe" data-need="sel" title="Copy the selected layers onto free tracks">Duplicate</button>
+        <button id="upgradeSubs" class="only-edit not-design" title="Turn the subtitles selected in Resolve's timeline (or, with none selected, those between the In and Out marks) into Text Animator titles with the same text and timing">Upgrade Subtitles…</button>
+        <button id="dupe" data-need="sel" data-key="⌘D" title="Copy the selected layers onto free tracks">Duplicate</button>
         <div class="msep"></div>
         <div class="mhead">Split into a title per</div>
         <button data-split="char" data-need="one" title="A title for each character, each left where it was">Character</button>
@@ -38,14 +42,14 @@
         <button data-split="line" data-need="one" title="A title for each line as drawn, wrapping included">Line</button>
         <button data-split="para" data-need="one" title="A title for each paragraph (each line break)">Paragraph</button>
         <div class="msep"></div>
-        <button id="del" data-need="sel" title="Delete the selected titles from the timeline">Delete</button>
+        <button id="del" data-need="sel" data-key="⌫" title="Delete the selected titles from the timeline">Delete</button>
       </div>
     </div>
     <div class="menu">
       <button class="mbtn">Arrange ▾</button>
       <div class="mlist">
-        <button id="trackUp" data-need="sel" title="Move the selected layers up a track: trading places with a title there, or past other clips to the next free track">Track ↑</button>
-        <button id="trackDown" data-need="sel" title="Move the selected layers down a track: trading places with a title there, or past other clips to the next free track">Track ↓</button>
+        <button id="trackUp" data-need="sel" data-key="⌥↑" title="Move the selected layers up a track: trading places with a title there, or past other clips to the next free track">Track ↑</button>
+        <button id="trackDown" data-need="sel" data-key="⌥↓" title="Move the selected layers down a track: trading places with a title there, or past other clips to the next free track">Track ↓</button>
         <div class="msep"></div>
         <button id="stack" data-need="two" title="Stack the selected titles: in timeline order, each keeps its start and runs to the last one's end, one track above the other">Stack</button>
       </div>
@@ -105,7 +109,9 @@
     <div id="stageWrap">
       <img id="frameImg" alt="">
       <img id="refImg" alt="">
+      <canvas id="engineCv"></canvas>
       <canvas id="overlay"></canvas>
+      <div id="fastNote" class="hidden"></div>
       <div id="pausedNote" class="hidden">Footage off · titles only</div>
       <div id="stageEmpty"><div>Select Text Animator titles in Resolve's timeline,<br>or press <b>+ Text</b> to make one here.</div></div>
     </div>
@@ -120,8 +126,8 @@
       <span class="sep"></span>
       <button id="startToHead" title="Trim the selected layers so each one starts at the panel's frame, its end kept">Start to Playhead</button>
       <button id="endToHead" title="Trim the selected layers so each one ends at the panel's frame, its start kept">End to Playhead</button>
-      <label class="check" title="Play the sound of the audio clips under the titles, from their media files (no Fairlight effects or clip volume)"><input type="checkbox" id="sound" checked> Sound</label>
-      <label class="check livesw only-edit" title="Off: Resolve renders only the titles for the stage, not the footage under them -- lighter on a heavy timeline. The text still updates and plays; the grabbed reference stands in for the footage."><input type="checkbox" id="footageSw" checked> Footage</label>
+      <label class="check livesw not-design" title="Draw the titles here, with the plugin's own code, instead of asking Resolve for each frame: instant, over the reference (or black). Footage, Fusion effects and other nodes are not shown; edits still go to Resolve."><input type="checkbox" id="fastPreview"> Fast</label>
+      <label class="check only-edit not-design" title="Off: Resolve renders only the titles for the stage, not the footage under them -- lighter on a heavy timeline. The text still updates and plays; the grabbed reference stands in for the footage."><input type="checkbox" id="footageSw" checked> Footage</label>
       <label class="check only-fusion" title="Show the selected layout alone: a Switch called TA_Preview before MediaOut puts the layout out instead of the comp, so nodes after the layout cannot hide it. The clip's real output is the layout alone while this is on (the Edit page and renders too); untick, change page or close the panel to put the comp back."><input type="checkbox" id="layoutOnly" autocomplete="off"> Layout only</label>
     </div>
     <div id="tbGrip" title="Drag to resize the timing bar; double-click to fit every track"></div>
@@ -130,11 +136,16 @@
       <button id="fitView" title="Fit the loaded layers (Z)">Fit</button>
       <span class="dim">Zoom</span>
       <input type="range" id="zoom" min="0" max="1000" value="0" title="Zoom (also a pinch, or Cmd + wheel; Z fits)">
+      <span class="soundBox">
+        <label class="check" title="Play the sound of the audio clips under the titles, from their media files (no Fairlight effects or clip volume)"><input type="checkbox" id="sound" checked> Sound</label>
+        <span class="vol"><input type="range" id="gain" min="-12" max="30" step="1" value="0" title="How much louder or quieter the panel plays the sound (Resolve's is not changed). Kept per timeline; double-click for 0 dB">
+        <span id="gainDb" class="dim mono">0 dB</span></span>
+      </span>
     </div>
   </section>
 
   <aside id="inspector">
-    <div id="sideMode"><button data-mode="quick">Quick Effects</button><button data-mode="fx">Effects</button><button data-mode="inspector">Inspector</button></div>
+    <div id="sideMode"><button data-mode="quick">Quick Effects</button><button data-mode="fx" class="not-design">Effects</button><button data-mode="inspector">Inspector</button></div>
     <div id="quick" class="hidden"></div>
     <div id="fxPage" class="hidden"></div>
     <div id="tabs"></div>
@@ -176,7 +187,11 @@
 <script src="js/split.js"></script>
 <script src="js/easing.js"></script>
 <script src="js/curve.js"></script>
+<script src="engine/ta-engine.js"></script>
+<script src="js/engine.js"></script>
 <script src="js/app.js"></script>
+<script src="js/sliders.js"></script>
+<script src="js/design.js"></script>
 <script src="js/sound.js"></script>
 <script src="js/overlays.js"></script>
 <script src="js/stage.js"></script>

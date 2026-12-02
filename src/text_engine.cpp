@@ -228,10 +228,10 @@ bool hasFontSignature(const std::string& path) {
   return tag == 0x00010000u || tag == 0x4F54544Fu || tag == 0x74727565u || tag == 0x74746366u;
 }
 
-std::vector<FontFace> scanAll() {
+std::vector<FontFace> scanAll(const std::vector<std::string>& directories) {
   namespace fs = std::filesystem;
   std::vector<FontFace> faces;
-  for (const std::string& d : fontDirectories()) {
+  for (const std::string& d : directories) {
     std::error_code ec;
     if (!fs::is_directory(d, ec)) continue;
     fs::recursive_directory_iterator it(d, fs::directory_options::skip_permission_denied, ec), end;
@@ -291,6 +291,16 @@ std::mutex& fontMutex() {
   return m;
 }
 
+// Files asked for and not there (missingFiles).
+std::set<std::string>& missing() {
+  static auto* s = new std::set<std::string>();
+  return *s;
+}
+void noteMissing(const std::string& path) {
+  std::lock_guard<std::mutex> lock(fontMutex());
+  missing().insert(path);
+}
+
 std::shared_ptr<const LoadedFont> loadFace(const FontFace& face) {
   const std::string key = face.path + "#" + std::to_string(face.index);
   static auto* cache = new std::map<std::string, std::shared_ptr<const LoadedFont>>();
@@ -302,7 +312,10 @@ std::shared_ptr<const LoadedFont> loadFace(const FontFace& face) {
   auto f = std::make_shared<LoadedFont>();
   f->key = key;
   std::ifstream in(face.path, std::ios::binary);
-  if (!in) return nullptr;
+  if (!in) {
+    noteMissing(face.path);
+    return nullptr;
+  }
   f->data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
   const int offset = stbtt_GetFontOffsetForIndex(f->data.data(), face.index);
   if (offset < 0 || !stbtt_InitFont(&f->info, f->data.data(), offset)) return nullptr;
@@ -318,17 +331,35 @@ std::shared_ptr<const LoadedFont> loadFace(const FontFace& face) {
   return slot;
 }
 
+// Whose fonts these are: this machine's -- or, for a host given its list
+// (setInstalledFonts), the machine the list came from.
+enum class FontHost { Windows, Mac, Other };
+FontHost fontHost() {
+#if defined(_WIN32)
+  return FontHost::Windows;
+#elif defined(__APPLE__)
+  return FontHost::Mac;
+#else
+  for (const FontFace& f : installedFonts()) {
+    if (f.path.compare(0, 8, "/System/") == 0) return FontHost::Mac;
+    if (f.path.size() > 1 && f.path[1] == ':') return FontHost::Windows;
+  }
+  return FontHost::Other;
+#endif
+}
+
 // Where to look for a character the chosen font does not have.
 std::vector<std::string> fallbackFamilies() {
-#if defined(_WIN32)
-  return {"Segoe UI", "Segoe UI Symbol", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic",
-          "Arial Unicode MS"};
-#elif defined(__APPLE__)
-  return {"Helvetica Neue", "Apple Symbols", "Arial Unicode MS", "PingFang SC", "Hiragino Sans",
-          "Apple SD Gothic Neo"};
-#else
-  return {"DejaVu Sans", "Noto Sans", "Noto Sans CJK SC"};
-#endif
+  switch (fontHost()) {
+    case FontHost::Windows:
+      return {"Segoe UI", "Segoe UI Symbol", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic",
+              "Arial Unicode MS"};
+    case FontHost::Mac:
+      return {"Helvetica Neue", "Apple Symbols", "Arial Unicode MS", "PingFang SC", "Hiragino Sans",
+              "Apple SD Gothic Neo"};
+    default:
+      return {"DejaVu Sans", "Noto Sans", "Noto Sans CJK SC"};
+  }
 }
 
 // ==================================================================== glyph cache
@@ -539,12 +570,37 @@ std::string fmt(float v) {
 
 // ============================================================ public: fonts
 
+namespace {
+// The list setInstalledFonts gave, if any.
+std::vector<FontFace>*& givenFonts() {
+  static std::vector<FontFace>* f = nullptr;
+  return f;
+}
+}  // namespace
+
+void setInstalledFonts(std::vector<FontFace> faces) {
+  // (Never freed: findFace hands out pointers into it.)
+  givenFonts() = new std::vector<FontFace>(std::move(faces));
+}
+
+std::vector<FontFace> scanFonts(const std::vector<std::string>& directories) {
+  return scanAll(directories);
+}
+
+std::vector<std::string> missingFiles() {
+  std::lock_guard<std::mutex> lock(fontMutex());
+  std::vector<std::string> out(missing().begin(), missing().end());
+  missing().clear();
+  return out;
+}
+
 const std::vector<FontFace>& installedFonts() {
+  if (givenFonts()) return *givenFonts();
   // Belt and braces for the same reason as in scanAll: an empty list is a Font
   // dropdown with nothing in it, an exception here is a host that will not start.
   static const std::vector<FontFace>* faces = [] {
     try {
-      return new std::vector<FontFace>(scanAll());
+      return new std::vector<FontFace>(scanAll(fontDirectories()));
     } catch (...) {
       return new std::vector<FontFace>();
     }
@@ -568,13 +624,12 @@ std::vector<std::string> fontStyles(const std::string& family) {
 }
 
 std::string defaultFontFamily() {
-#if defined(_WIN32)
-  const char* prefs[] = {"Arial", "Segoe UI", "Calibri"};
-#elif defined(__APPLE__)
-  const char* prefs[] = {"Helvetica Neue", "Helvetica", "Arial"};
-#else
-  const char* prefs[] = {"DejaVu Sans", "Liberation Sans", "Noto Sans"};
-#endif
+  std::vector<const char*> prefs;
+  switch (fontHost()) {
+    case FontHost::Windows: prefs = {"Arial", "Segoe UI", "Calibri"}; break;
+    case FontHost::Mac: prefs = {"Helvetica Neue", "Helvetica", "Arial"}; break;
+    default: prefs = {"DejaVu Sans", "Liberation Sans", "Noto Sans"}; break;
+  }
   const std::vector<std::string> fams = fontFamilies();
   for (const char* p : prefs)
     for (const std::string& f : fams)
@@ -1096,7 +1151,10 @@ std::shared_ptr<const LoadedImage> loadImage(const std::string& path) {
   if (path.empty()) return nullptr;
   std::error_code ec;
   const auto stamp = std::filesystem::last_write_time(std::filesystem::u8path(path), ec);
-  if (ec) return nullptr;
+  if (ec) {
+    noteMissing(path);
+    return nullptr;
+  }
   const std::string key = path + "#" + std::to_string(static_cast<long long>(stamp.time_since_epoch().count()));
   static auto* cache = new std::map<std::string, std::shared_ptr<const LoadedImage>>();
   static std::mutex m;

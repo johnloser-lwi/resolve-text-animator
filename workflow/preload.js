@@ -5,7 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron/renderer');
 const NAMES = ['info', 'layers', 'selectionIds', 'read', 'options', 'frame', 'bounds', 'move', 'place', 'length', 'remove',
     'playhead', 'playheadFrame', 'describe', 'write', 'add', 'layouts', 'layoutPreview', 'saveLayout', 'deleteLayout', 'restoreLayout', 'placeLayout', 'readLayout', 'onTop', 'reference', 'footage', 'audioClips', 'titlesFrame', 'trimStart', 'stack', 'subtitles', 'enable', 'page', 'fusionLayout', 'fusionCreate', 'fusionClipId', 'fusionWatch', 'fusionPreview', 'clipFrame', 'effectLabel',
     'effects', 'saveEffect', 'deleteEffect', 'restoreEffect', 'effectPreview', 'applyEffect', 'copyEffect',
-    'nodeTypes', 'chain', 'chainEdit', 'nodeControls', 'nodeWrite', 'nodeValues', 'templateFrom', 'pickFile', 'counter', 'uncounter'];
+    'nodeTypes', 'chain', 'chainEdit', 'nodeControls', 'nodeWrite', 'nodeValues', 'templateFrom', 'pickFile', 'counter', 'uncounter',
+    'fonts', 'fontFile', 'placeDesign'];
 
 const api = {};
 for (const n of NAMES) {

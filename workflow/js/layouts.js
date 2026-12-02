@@ -12,7 +12,7 @@
 // four-layer one applied to three titles leaves its fourth layer out. Each
 // title keeps its own text (and so its character styling) and its place on
 // the timeline.
-/* global App, $ */
+/* global App, Stage, $ */
 const Layouts = {
     open: false,
     list: [],
@@ -46,6 +46,7 @@ const Layouts = {
         const frames = [];
         for (let f = t0; f <= t0 + span; f += step) frames.push(f);
         const preview = { uids: [...new Set(sel.map((l) => l.uid))], frames, fps: App.info.fps, step };
+        if (App.design) preview.images = frames.map((f) => Stage.picture(sel, f, 400));
         App.status('Saving "' + name.trim() + '"…');
         try {
             const n = await App.call('saveLayout', { name, layout, preview });
@@ -61,7 +62,7 @@ const Layouts = {
         // again at the moment of placing. This copy is only for the title.
         try { await App.refreshInfo(); } catch { /* keep the last one */ }
         this.frame = App.info.playhead;
-        $('pickTitle').textContent = 'Place a layout at Resolve\'s playhead (' + App.tc(this.frame) + ')';
+        $('pickTitle').textContent = App.design ? 'Add a layout to the design, at ' + App.tc(this.frame) : 'Place a layout at Resolve\'s playhead (' + App.tc(this.frame) + ')';
         this.selected = this.list.length ? this.list[0].name : null;
         this.hovered = null;
         this.open = true;
@@ -180,7 +181,7 @@ const Layouts = {
         const p = l ? this.previews.get(l.name) : null;
         $('pickEmpty').classList.toggle('hidden', !!(p && p.frames.length));
         $('pickEmpty').textContent = !l ? '' : l.preview && !this.previews.has(l.name) ? 'Loading…' : 'No preview (saved before previews existed: save it again to get one)';
-        $('pickInfo').textContent = l ? `${l.name} · ${l.layers} layer${l.layers > 1 ? 's' : ''} · ${Math.round(l.length / l.fps * 10) / 10} s · its first animation starts at Resolve's playhead, from V2 up` : '';
+        $('pickInfo').textContent = l ? `${l.name} · ${l.layers} layer${l.layers > 1 ? 's' : ''} · ${Math.round(l.length / l.fps * 10) / 10} s · its first animation starts at ${App.design ? 'the playhead' : 'Resolve\'s playhead, from V2 up'}` : '';
         if (!p || !p.frames.length) { img.removeAttribute('src'); return; }
         const dt = 1000 / (p.fps || 24) * (p.step || 1);
         let i = 0;

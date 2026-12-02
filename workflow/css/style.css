@@ -30,6 +30,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .mlist button { text-align: left; border: none; background: transparent; padding: 5px 10px; border-radius: 4px; white-space: nowrap; }
 .mlist button:hover:not(:disabled) { background: #2c3a57; }
 .mlist button:disabled { opacity: .4; cursor: default; }
+.mlist button[data-key] { display: flex; justify-content: space-between; gap: 24px; }
+.mlist button[data-key]::after { content: attr(data-key); opacity: .55; }
 .mlist button[data-split] { padding-left: 20px; }
 .msep { height: 1px; background: var(--line); margin: 4px 2px; }
 .mhead { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; padding: 5px 10px 2px; }
@@ -57,13 +59,25 @@ main { flex: 1; display: flex; min-height: 0; }
 #tools select { width: auto; }
 #alignMode { margin-left: 4px; }
 #stageWrap { flex: 1; position: relative; background: #0d0d0e; min-height: 200px; overflow: hidden; }
-#frameImg, #refImg, #overlay { position: absolute; left: 0; top: 0; }
+#frameImg, #refImg, #engineCv, #overlay { position: absolute; left: 0; top: 0; }
 /* The reference sits over the render and lightens it ("screen"), and only
    on frames with nothing but titles: there the render is black, so the
    reference shows as it is with the titles readable on top. */
 #refImg { mix-blend-mode: screen; pointer-events: none; }
 #refImg:not([src]) { visibility: hidden; }
 #refOpacity { width: 80px; accent-color: var(--accent); }
+/* The preview engine's picture: the titles alone, over the reference. */
+#engineCv { pointer-events: none; }
+body:not(.fast) #engineCv, body.fast #frameImg, body.fast #pausedNote { display: none; }
+body.fast #refImg { mix-blend-mode: normal; }
+#fastNote { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(20,20,22,.85); border: 1px solid var(--line); border-radius: 12px; padding: 3px 12px; color: var(--dim); font-size: 11px; pointer-events: none; z-index: 2; }
+body:not([data-design="yes"]) .only-design, body[data-design="yes"] .not-design { display: none !important; }
+#transport > * { white-space: nowrap; }
+.soundBox { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.soundBox .vol { display: inline-flex; align-items: center; gap: 4px; }
+#gain { width: 130px; accent-color: var(--accent); }
+#gainDb { min-width: 46px; }
+body[data-design="yes"] #design { background: var(--accent); border-color: var(--accent); color: #111; }
 #frameImg { image-rendering: auto; }
 #frameImg:not([src]) { visibility: hidden; }
 #overlay { width: 100%; height: 100%; cursor: default; }
@@ -71,7 +85,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #transport .livesw { margin-left: auto; }
 .inlineEdit { position: absolute; z-index: 3; background: rgba(12,12,14,.92); color: #fff; border: 1.5px solid var(--accent); border-radius: 4px; padding: 5px 8px; line-height: 1.3; resize: none; overflow: hidden; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 #stageEmpty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--dim); line-height: 1.7; pointer-events: none; }
-#transport { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel); }
+#transport { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel); }
 #transport #tc { margin: 0 8px; min-width: 92px; }
 #timebar { height: 150px; flex: none; background: var(--panel); position: relative; overflow: hidden; }
 #timebar canvas { display: block; }

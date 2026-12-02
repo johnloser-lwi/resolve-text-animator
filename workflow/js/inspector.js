@@ -174,6 +174,7 @@ const Inspector = {
         const clamp = (v) => Math.max(d.minAllowed ?? -Infinity, Math.min(d.maxAllowed ?? Infinity, v));
         let dragging = false;
         range.addEventListener('pointerdown', () => { dragging = true; });
+        range.addEventListener('lostpointercapture', () => { dragging = false; });
         range.addEventListener('input', () => { num.value = fmt(+range.value); live.send({ [p.name]: clamp(+range.value) }, false); });
         range.addEventListener('change', () => { dragging = false; live.send({ [p.name]: clamp(+range.value) }, true); });
         num.addEventListener('change', () => { const v = parseFloat(num.value); if (Number.isFinite(v)) App.edit({ [p.name]: clamp(v) }, { label: row.firstChild.textContent }); });
@@ -239,6 +240,7 @@ const Inspector = {
         let sliding = false;
         const showAlpha = (a) => { alpha.value = a; alpha.title = 'Opacity ' + Math.round(a * 100) + '%'; };
         alpha.addEventListener('pointerdown', () => { sliding = true; });
+        alpha.addEventListener('lostpointercapture', () => { sliding = false; });
         alpha.addEventListener('input', () => { showAlpha(+alpha.value); liveA.send({ [p.name + 'Alpha']: +alpha.value }, false); });
         alpha.addEventListener('change', () => { sliding = false; liveA.send({ [p.name + 'Alpha']: +alpha.value }, true); });
         const vals = (hex) => { const [r, g, b] = fromHex(hex); return { [p.name + 'Red']: r, [p.name + 'Green']: g, [p.name + 'Blue']: b }; };

@@ -30,6 +30,7 @@
 #include "lru_budget.h"
 #include "segmentation.h"
 #include "text_engine.h"
+#include "title.h"
 #include "warning_state.h"
 
 #define kPluginName "Text Animator"
@@ -46,46 +47,8 @@
 namespace {
 
 // ChoiceParam is the one param type without a return-value getter.
-// Plain integer lists, as the Merge At / Split Before fields hold them.
-// Anything that is not a digit separates, so commas, spaces and a half-typed
-// entry all behave, and a malformed field never throws mid-render.
-std::vector<int> parseIndexList(const std::string& in) {
-  std::vector<int> out;
-  int v = 0;
-  bool has = false;
-  for (size_t i = 0; i <= in.size(); ++i) {
-    const char c = i < in.size() ? in[i] : ',';
-    if (c >= '0' && c <= '9') {
-      v = v * 10 + (c - '0');
-      has = true;
-    } else {
-      if (has) out.push_back(v);
-      v = 0;
-      has = false;
-    }
-  }
-  return out;
-}
-
-// Link groups: "3 7 12; 5 9". Each ';' ends a group. A group of one is dropped
-// here -- it names nothing to join -- so the half-typed state the overlay goes
-// through between the first click and the second never reaches detection and
-// never invalidates the analysis cache.
-std::vector<std::vector<int>> parseLinkGroups(const std::string& in) {
-  std::vector<std::vector<int>> out;
-  std::string cur;
-  for (size_t i = 0; i <= in.size(); ++i) {
-    const char c = i < in.size() ? in[i] : ';';
-    if (c == ';') {
-      std::vector<int> g = parseIndexList(cur);
-      if (g.size() >= 2) out.push_back(std::move(g));
-      cur.clear();
-    } else {
-      cur += c;
-    }
-  }
-  return out;
-}
+using rta::parseIndexList;
+using rta::parseLinkGroups;
 
 std::string formatIndexList(const std::vector<int>& v) {
   std::string out;
@@ -1147,65 +1110,41 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
     return s;
   }
 
+  // The controls at a time, by name, as title.h reads them. (Every one was
+  // fetched in the constructor, so this only looks it up.)
+  struct ControlsAt {
+    const TextAnimatorPlugin* fx;
+    double t;
+    OFX::ImageEffect& set() const { return *const_cast<TextAnimatorPlugin*>(fx); }
+    double num(const char* n) const { return set().fetchDoubleParam(n)->getValueAtTime(t); }
+    int whole(const char* n) const { return set().fetchIntParam(n)->getValueAtTime(t); }
+    bool flag(const char* n) const { return set().fetchBooleanParam(n)->getValueAtTime(t); }
+    int choice(const char* n, int last) const {
+      return choiceAt(set().fetchChoiceParam(n), t, 0, last);
+    }
+    std::string str(const char* n) const {
+      std::string s;
+      set().fetchStringParam(n)->getValueAtTime(t, s);
+      return s;
+    }
+    void point(const char* n, float* x, float* y) const {
+      double px = *x, py = *y;
+      set().fetchDouble2DParam(n)->getValueAtTime(t, px, py);
+      *x = float(px);
+      *y = float(py);
+    }
+    rta::TextColor color(const char* n) const {
+      double r = 0, g = 0, b = 0, a = 0;
+      set().fetchRGBAParam(n)->getValueAtTime(t, r, g, b, a);
+      return rta::TextColor{float(r), float(g), float(b), float(a)};
+    }
+  };
+
   rta::TextSettings readTextSettings(double t) const {
     rta::TextSettings s;
-    _textString->getValueAtTime(t, s.text);
     s.family = textFamily();
     s.style = textStyle();
-    s.size = float(_textSize->getValueAtTime(t));
-    double r = 0, g = 0, b = 0, a = 0;
-    _textColor->getValueAtTime(t, r, g, b, a);
-    s.color = rta::TextColor{float(r), float(g), float(b), float(a)};
-    s.tracking = float(_textTracking->getValueAtTime(t));
-    s.lineSpacing = float(_textLineSpacing->getValueAtTime(t));
-    s.paragraphSpacing = float(_textParagraphSpacing->getValueAtTime(t));
-    double cx = 0.5, cy = 0.5;
-    _textCenter->getValueAtTime(t, cx, cy);
-    s.centerX = float(cx);
-    s.centerY = float(cy);
-    s.anchorH = rta::HAlign(choiceAt(_textAnchorH, t, 0, 2));
-    s.anchorV = rta::VAnchor(choiceAt(_textAnchorV, t, 0, 2));
-    s.justify = rta::HAlign(choiceAt(_textJustify, t, 0, 2));
-    s.wrapWidth = float(_textWrap->getValueAtTime(t));
-    s.bullets = _textBullets->getValueAtTime(t);
-    if (s.bullets) {
-      s.bulletType = rta::BulletType(choiceAt(_textBulletType, t, 0, rta::kBulletTypeCount - 1));
-      _textBulletText->getValueAtTime(t, s.bulletCustom);
-      _textBulletImage->getValueAtTime(t, s.bulletImage);
-      s.bulletStart = _textBulletStart->getValueAtTime(t);
-      s.bulletSize = float(_textBulletSize->getValueAtTime(t));
-      s.bulletOwnColor = _textBulletOwnColor->getValueAtTime(t);
-      _textBulletColor->getValueAtTime(t, r, g, b, a);
-      s.bulletColor = rta::TextColor{float(r), float(g), float(b), float(a)};
-      s.bulletGap = float(_textBulletGap->getValueAtTime(t));
-      s.bulletIndent = float(_textBulletIndent->getValueAtTime(t));
-      double bx = 0, by = 0;
-      _textBulletOffset->getValueAtTime(t, bx, by);
-      s.bulletOffsetX = float(bx);
-      s.bulletOffsetY = float(by);
-      s.bulletSkipFirst = _textBulletSkipFirst->getValueAtTime(t);
-    }
-    s.outline = _textOutline->getValueAtTime(t);
-    _textOutlineColor->getValueAtTime(t, r, g, b, a);
-    s.outlineColor = rta::TextColor{float(r), float(g), float(b), float(a)};
-    s.outlineWidth = float(_textOutlineWidth->getValueAtTime(t));
-    s.shadow = _textShadow->getValueAtTime(t);
-    _textShadowColor->getValueAtTime(t, r, g, b, a);
-    s.shadowColor = rta::TextColor{float(r), float(g), float(b), float(a)};
-    double sx = 0, sy = 0;
-    _textShadowOffset->getValueAtTime(t, sx, sy);
-    s.shadowX = float(sx);
-    s.shadowY = float(sy);
-    s.shadowSoftness = float(_textShadowSoftness->getValueAtTime(t));
-    s.background = _textBackground->getValueAtTime(t);
-    _textBackgroundColor->getValueAtTime(t, r, g, b, a);
-    s.backgroundColor = rta::TextColor{float(r), float(g), float(b), float(a)};
-    s.backgroundPadding = float(_textBackgroundPadding->getValueAtTime(t));
-    s.backgroundRadius = float(_textBackgroundRadius->getValueAtTime(t));
-    s.backgroundPerLine = choiceAt(_textBackgroundShape, t, 0, 1) == 0;
-    std::string enc;
-    _textStyles->getValueAtTime(t, enc);
-    s.styles = rta::decodeStyles(enc, rta::decodeUtf8(s.text).size());
+    rta::readTextSettings(ControlsAt{this, t}, &s);
     return s;
   }
 
@@ -2042,114 +1981,12 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
   }
 
   // ------------------------------------------------------------ parameters
-  rta::DetectParams det;
-  det.alphaThreshold = float(_alphaThreshold->getValueAtTime(args.time));
-  // minBlobArea is retired -- despeckling is Min Mark Size, relative to letter
-  // size. Deliberately not read, so the pixel value an existing project carries
-  // cannot keep the old resolution dependence alive.
-  det.wordGapSensitivity = float(_wordGapSensitivity->getValueAtTime(args.time));
-  det.autoSlant = _autoSlant->getValueAtTime(args.time);
-  det.italicSlant = float(_italicSlant->getValueAtTime(args.time));
-  {
-    std::string m, sp;
-    _mergeAt->getValueAtTime(args.time, m);
-    _splitBefore->getValueAtTime(args.time, sp);
-    det.mergeAt = parseIndexList(m);
-    det.splitBefore = parseIndexList(sp);
-    _referenceText->getValueAtTime(args.time, det.referenceText);
-    std::string lk;
-    _linkGroups->getValueAtTime(args.time, lk);
-    det.linkGroups = parseLinkGroups(lk);
-  }
-  det.autoSlant = _autoSlant->getValueAtTime(args.time);
-  det.italicSlant = float(_italicSlant->getValueAtTime(args.time));
-  det.bridgeRadius = std::max(0, _bridgeRadius->getValueAtTime(args.time));
-  det.charPadding = float(std::max(0.0, _charPadding->getValueAtTime(args.time)));
-  det.minMarkArea = float(std::max(0.0, _minMarkArea->getValueAtTime(args.time)));
-  det.maxLetterGap = float(std::max(0.0, _maxLetterGap->getValueAtTime(args.time)));
-  det.mode = rta::GroupMode(choiceAt(_groupMode, args.time, 0, rta::kGroupModeCount - 1));
-
-  // Where the text sits. Deliberately NOT part of DetectParams: it changes the
-  // picture, never the measurement, so it must not invalidate the analysis.
-  rta::SpacingParams spacing;
-  spacing.tracking = float(_tracking->getValueAtTime(args.time));
-  spacing.lineSpacing = float(_lineSpacing->getValueAtTime(args.time));
-  spacing.trackAnchor = rta::TrackAnchor(choiceAt(_trackAnchor, args.time, 0, 2));
-  spacing.lineAnchor = rta::LineAnchor(choiceAt(_lineAnchor, args.time, 0, 2));
-
-  rta::AnimParams anim;
-  anim.enableIn = _enableIn->getValueAtTime(args.time);
-  anim.enableOut = _enableOut->getValueAtTime(args.time);
-  anim.startTime = _startTime->getValueAtTime(args.time);
-  anim.outOffset = _outOffset->getValueAtTime(args.time);
-  anim.motionBlur = _motionBlur->getValueAtTime(args.time);
-  anim.shutterAngle = _shutterAngle->getValueAtTime(args.time);
-  anim.blurSamples = _blurSamples->getValueAtTime(args.time);
-  anim.adaptiveSamples = _adaptiveSamples->getValueAtTime(args.time);
-  anim.pixelsPerSample = _pixelsPerSample->getValueAtTime(args.time);
-
-  rta::StageSettings& in = anim.in;
-  in.animation = rta::Animation(choiceAt(_animation, args.time, 0, 1));
-  in.fade = _fadeIn->getValueAtTime(args.time);
-  in.easing = rta::Easing(choiceAt(_easing, args.time, 0, 5));
-  in.bezier.springBounce = float(_springBounce->getValueAtTime(args.time));
-  in.bezier.x1 = float(_easeX1->getValueAtTime(args.time));
-  in.bezier.y1 = float(_easeY1->getValueAtTime(args.time));
-  in.bezier.x2 = float(_easeX2->getValueAtTime(args.time));
-  in.bezier.y2 = float(_easeY2->getValueAtTime(args.time));
-  in.order = rta::Order(choiceAt(_order, args.time, 0, 4));
-  {
-    std::string mo;
-    _manualOrder->getValueAtTime(args.time, mo);
-    in.manualOrder = parseIndexList(mo);
-  }
-  std::string seqText;
-  _sequence->getValueAtTime(args.time, seqText);
-  in.lineOrder = rta::LineOrder(choiceAt(_lineOrder, args.time, 0, 1));
-  in.randomSeed = _randomSeed->getValueAtTime(args.time);
-  in.duration = _duration->getValueAtTime(args.time);
-  in.stagger = _stagger->getValueAtTime(args.time);
-  in.staggerByLength = _staggerByLength->getValueAtTime(args.time);
-  in.slideAngle = _slideAngle->getValueAtTime(args.time);
-  in.startScale = _startScale->getValueAtTime(args.time);
-  in.startRotation = _startRotation->getValueAtTime(args.time);
-
-  // Slide distance and blur are lengths, so they are converted below once the
-  // segmentation is known -- "% of text height" needs the measured glyphs.
-  const int distanceUnits = choiceAt(_distanceUnits, args.time, 0, 2);
-  const double rawSlideIn = _slideDistance->getValueAtTime(args.time);
-  const double rawBlurIn = _startBlur->getValueAtTime(args.time);
-
-  // The exit either copies the entrance -- optionally mirrored -- or stands on
-  // its own set of controls.
-  const bool linkOut = _linkOut->getValueAtTime(args.time);
-  const bool mirrorOut = _mirrorOut->getValueAtTime(args.time);
-  rta::GroupMode outMode = det.mode;
-  double rawSlideOut = rawSlideIn, rawBlurOut = rawBlurIn;
-
-  if (linkOut) {
-    anim.out = rta::mirrorStage(in, mirrorOut);
-  } else {
-    rta::StageSettings& o = anim.out;
-    outMode = rta::GroupMode(choiceAt(_outGroupMode, args.time, 0, rta::kGroupModeCount - 1));
-    o.animation = rta::Animation(choiceAt(_outAnimation, args.time, 0, 1));
-    o.fade = _outFade->getValueAtTime(args.time);
-    o.easing = rta::Easing(choiceAt(_outEasing, args.time, 0, 5));
-    o.bezier = in.bezier;  // the curve editor shapes a single custom curve
-    o.bezier.springBounce = float(_outSpringBounce->getValueAtTime(args.time));
-    o.order = rta::Order(choiceAt(_outOrder, args.time, 0, 4));
-    o.manualOrder = in.manualOrder;  // one written sequence serves both stages
-    o.lineOrder = rta::LineOrder(choiceAt(_outLineOrder, args.time, 0, 1));
-    o.randomSeed = _outRandomSeed->getValueAtTime(args.time);
-    o.duration = _outDuration->getValueAtTime(args.time);
-    o.stagger = _outStagger->getValueAtTime(args.time);
-    o.staggerByLength = in.staggerByLength;  // one switch governs both stages
-    o.slideAngle = _outSlideAngle->getValueAtTime(args.time);
-    o.startScale = _outStartScale->getValueAtTime(args.time);
-    o.startRotation = _outStartRotation->getValueAtTime(args.time);
-    rawSlideOut = _outSlideDistance->getValueAtTime(args.time);
-    rawBlurOut = _outStartBlur->getValueAtTime(args.time);
-  }
+  rta::TitleParams params;
+  rta::readTitleParams(ControlsAt{this, args.time}, &params);
+  const rta::DetectParams& det = params.det;
+  const rta::SpacingParams& spacing = params.spacing;
+  const bool enableOut = params.anim.enableOut;
+  const rta::GroupMode outMode = params.outMode;
 
   // --------------------------------------------------------------- analysis
   // With a Detection Mask connected, ITS alpha is what gets measured, and
@@ -2322,7 +2159,7 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     }
 
     const bool needIn = !_cache.byMode[int(det.mode)];
-    const bool needOut = anim.enableOut && !_cache.byMode[int(outMode)];
+    const bool needOut = enableOut && !_cache.byMode[int(outMode)];
     // Closing up tracking moves letters WITHIN a word, so the compositor needs
     // characters even when the animation groups by word.
     // Object mode is already one unit per connected region -- the finest there
@@ -2392,7 +2229,7 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     }
 
     segIn = _cache.byMode[int(det.mode)];
-    if (anim.enableOut) segOut = _cache.byMode[int(outMode)];
+    if (enableOut) segOut = _cache.byMode[int(outMode)];
     if (spacing.needsPerCharacter() && det.mode != rta::GroupMode::Object)
       segChar = _cache.byMode[int(rta::GroupMode::Character)];
     cacheBytes = _cache.bytes();
@@ -2458,178 +2295,20 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
   const bool haveLength = clipLengthAt(origin, args.time, &clipLength);
 
 
-  // The entrance and exit are evaluated TOGETHER when they share a grouping, so
-  // an exit that begins before the entrance has settled blends with it instead
-  // of cutting it off. With different group modes the two segmentations have
-  // different groups and there is nothing to combine, so that case still picks
-  // one stage per frame.
-  const bool combined = anim.enableOut && outMode == det.mode && segOut && !segOut->empty();
+  rta::TitleSegments segs;
+  segs.in = segIn.get();
+  segs.out = segOut.get();
+  segs.chars = segChar.get();
+  rta::TitleTime when;
+  when.frames = frames;
+  when.clipLength = clipLength;
+  when.haveLength = haveLength;
+  const rta::FramePlan plan =
+      rta::planFrame(params, segs, when, srcView.height, args.renderScale.x);
+  const rta::Segmentation* const useSeg = plan.useSeg;
 
-  rta::Stage stage = rta::Stage::Settled;
-  const rta::Segmentation* useSeg = segIn.get();
-  const rta::StageSettings* useSet = &anim.in;
-  double stageStart = anim.startTime;
-  double rawSlide = rawSlideIn, rawBlur = rawBlurIn;
-
-  // Each stage's span -- first unit starting to last unit settling -- which is
-  // what the timeline overlay draws. Both are taken from their own grouping
-  // and settings regardless of which stage this frame happens to be in.
-  const std::vector<int> seqRank = rta::revealOrder(segIn->groups, segIn->lineCount, anim.in);
-  const std::vector<double> seqDelay = rta::revealDelays(segIn->groups, seqRank, anim.in);
-  const double inSpan = rta::stageSpan(rta::maxDelay(seqDelay), anim.in);
-  double outSpan = 0.0;
-
-  // The sequence: cues that hold the entrance at chosen elements until chosen
-  // frames. Resolved to one number per group -- frames to add to its start --
-  // and applied below by handing the evaluator a shifted time, so nothing the
-  // compositor sees changes shape. No cues, all zeros, and every subtraction
-  // below is of exactly 0.0.
-  std::vector<rta::SequenceCue> seqDropped;
-  const std::vector<rta::SequenceCue> seqCues =
-      rta::validSequence(rta::parseSequence(seqText), &seqDropped);
-  const std::vector<double> seqShift =
-      rta::sequenceShifts(seqRank, seqDelay, anim.in, anim.startTime, seqCues);
-  double inStartFrame = anim.startTime, inEndFrame = anim.startTime + inSpan;
-  if (!seqCues.empty() && !seqShift.empty()) {
-    double first = 1.0e300, last = -1.0e300;
-    for (size_t i = 0; i < seqShift.size(); ++i) {
-      const double st = anim.startTime + seqDelay[i] * anim.in.stagger + seqShift[i];
-      first = std::min(first, st);
-      last = std::max(last, st);
-    }
-    inStartFrame = first;
-    inEndFrame = last + anim.in.duration;
-  }
-
-  double outSeqStart = 0.0;
-  bool outUsable = false;
-  if (anim.enableOut && haveLength && segOut && !segOut->empty()) {
-    {
-      const std::vector<int> rOut = rta::revealOrder(segOut->groups, segOut->lineCount, anim.out);
-      outSpan = rta::stageSpan(
-          rta::maxDelay(rta::revealDelays(segOut->groups, rOut, anim.out)), anim.out);
-      outSeqStart = clipLength - anim.outOffset - outSpan;
-    }
-    outUsable = true;
-  }
-
-  if (!combined) {
-    if (outUsable && frames >= outSeqStart) {
-      stage = rta::Stage::Out;
-      useSeg = segOut.get();
-      useSet = &anim.out;
-      stageStart = outSeqStart;
-      rawSlide = rawSlideOut;
-      rawBlur = rawBlurOut;
-    }
-    if (stage != rta::Stage::Out) stage = anim.enableIn ? rta::Stage::In : rta::Stage::Settled;
-  } else {
-    stage = anim.enableIn ? rta::Stage::In : rta::Stage::Settled;
-  }
-
-
-  // Lengths are authored as a ratio so the motion looks identical at 1080p and
-  // 4K. renderScale only tracks proxy scale, not timeline resolution, so it
-  // cannot do this on its own: at a 4K timeline it is still 1.0 while the frame
-  // and the text have both doubled.
-  double lengthScale = args.renderScale.x;  // Pixels: authored at full res
-  if (distanceUnits == 0) {
-    lengthScale = srcView.height / 100.0;  // % of frame height
-  } else if (distanceUnits == 1) {
-    // % of text height: also independent of font size. Median group height is
-    // a robust stand-in -- a mean would be dragged around by one tall word.
-    std::vector<int> heights;
-    heights.reserve(useSeg->groups.size());
-    for (const auto& g : useSeg->groups) heights.push_back(g.bbox.height());
-    if (!heights.empty()) {
-      std::nth_element(heights.begin(), heights.begin() + heights.size() / 2, heights.end());
-      lengthScale = std::max(1, heights[heights.size() / 2]) / 100.0;
-    }
-  }
-  rta::StageSettings active = *useSet;
-  active.slideDistance = rawSlide * lengthScale;
-  active.startBlur = rawBlur * lengthScale;
-  // tapCount looks at both stages, so keep them in step with the scaling.
-  anim.in.startBlur = rawBlurIn * lengthScale;
-  anim.out.startBlur = rawBlurOut * lengthScale;
-
-  const std::vector<int> rank = rta::revealOrder(useSeg->groups, useSeg->lineCount, active);
-  const std::vector<double> delayIn = rta::revealDelays(useSeg->groups, rank, active);
-  // Cues are written against the entrance's own grouping and order. A frame
-  // drawing the exit in a grouping of its own has different units, and a shift
-  // indexed by the entrance's would land on the wrong ones.
-  const bool seqActive = !seqCues.empty() && useSeg == segIn.get() &&
-                         stage != rta::Stage::Out && seqShift.size() == useSeg->groups.size();
-
-  rta::StageSettings outActive = anim.out;
-  outActive.slideDistance = rawSlideOut * lengthScale;
-  outActive.startBlur = rawBlurOut * lengthScale;
-  const bool useCombined = combined && outUsable;
-  // Both stages share a grouping, so each group can be asked for both and take
-  // whichever is further from settled.
-  const std::vector<int> rankOut =
-      useCombined ? rta::revealOrder(useSeg->groups, useSeg->lineCount, outActive)
-                  : std::vector<int>();
-  const std::vector<double> delayOut =
-      useCombined ? rta::revealDelays(useSeg->groups, rankOut, outActive) : std::vector<double>();
-
-  // Fills `out` with exactly `n` taps per group, through the same evaluator the
-  // real render uses -- the measuring pass must not be a second implementation
-  // that can drift from it.
-  auto buildTaps = [&](int n, std::vector<rta::GroupTransform>& out) {
-    rta::AnimParams q = anim;
-    if (n <= 1) {
-      // tapCount only answers 1 when nothing asks for supersampling.
-      q.motionBlur = false;
-      q.in.startBlur = 0.0;
-      q.out.startBlur = 0.0;
-    } else {
-      q.blurSamples = n;
-    }
-    const int got = rta::tapCount(q);
-    out.assign(useSeg->groups.size() * size_t(got), rta::GroupTransform());
-    for (size_t i = 0; i < useSeg->groups.size(); ++i) {
-      // Moving the clock back by the shift is the same as moving this group's
-      // start forward by it. The exit's start goes back by the same amount in
-      // the combined case, so the exit stays exactly where it was and only the
-      // entrance moves.
-      const double sh = seqActive ? seqShift[i] : 0.0;
-      if (useCombined)
-        rta::transformTapsCombined(delayIn[i], delayOut[i], frames - sh, anim.startTime,
-                                   outSeqStart - sh, q, active, outActive,
-                                   &out[i * size_t(got)]);
-      else
-        rta::transformTaps(stage, delayIn[i], frames - sh, stageStart, q, active,
-                           &out[i * size_t(got)]);
-    }
-    return got;
-  };
-
-  int taps = rta::tapCount(anim);
-  std::vector<rta::GroupTransform> transforms;
-
-  if (taps > 1 && anim.adaptiveSamples) {
-    // Two taps land exactly on the shutter's ends, which is all the measurement
-    // needs: how far anything travels between them, and how wide the defocus is.
-    std::vector<rta::GroupTransform> ends;
-    buildTaps(2, ends);
-    taps = rta::adaptiveTapCount(useSeg->groups, ends, taps, anim.pixelsPerSample);
-    if (taps == 2)
-      transforms.swap(ends);  // already have them
-    else
-      taps = buildTaps(taps, transforms);
-  } else {
-    taps = buildTaps(taps, transforms);
-  }
-
-  // Room check for the indicator, using the group count we just measured.
   {
-    const double mdIn = rta::maxDelay(delayIn);
-    const double mdOut = useCombined ? rta::maxDelay(delayOut) : mdIn;
-    const double seqExtra = seqCues.empty() ? 0.0 : inEndFrame - (anim.startTime + inSpan);
-    const rta::FitReport fit =
-        rta::checkFit(mdIn, mdOut, anim, clipLength, haveLength, seqExtra);
-    _fitOk.store(fit.ok(), std::memory_order_relaxed);
+    _fitOk.store(plan.fit.ok(), std::memory_order_relaxed);
 
     // Publish for the overlay, which is where these are actually legible.
     double wt1 = 0.0, wt2 = 0.0;
@@ -2641,14 +2320,14 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     }
     rta::WarningState w;
     w.sourceOffset = wok && wt1 < 0.0;
-    w.clipTooShort = !fit.ok();
+    w.clipTooShort = !plan.fit.ok();
     w.referenceMismatch = useSeg->refStatus == rta::RefStatus::Failed;
     w.referenceMessage = useSeg->refMessage;
-    if (!seqDropped.empty()) {
+    if (!plan.seqDropped.empty()) {
       // Named, not just counted: the user has to find it in a string to fix it.
-      w.sequenceMessage = "cue " + rta::formatSequence({seqDropped.front()}) + " ignored" +
-                          (seqDropped.size() > 1
-                               ? " (and " + std::to_string(seqDropped.size() - 1) + " more)"
+      w.sequenceMessage = "cue " + rta::formatSequence({plan.seqDropped.front()}) + " ignored" +
+                          (plan.seqDropped.size() > 1
+                               ? " (and " + std::to_string(plan.seqDropped.size() - 1) + " more)"
                                : std::string()) +
                           " - a later frame must start a later element";
     }
@@ -2670,12 +2349,12 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     // turned into an element number. Looked up by character index, because with
     // links the units published are the members and each takes its group's place.
     std::vector<int> rankOfChar;
-    if (useSeg == segIn.get() && seqRank.size() == useSeg->groups.size()) {
+    if (useSeg == segIn.get() && plan.seqRank.size() == useSeg->groups.size()) {
       for (size_t gi = 0; gi < useSeg->groups.size(); ++gi) {
         for (int ci : useSeg->groups[gi].glyphIndices) {
           if (ci < 0) continue;
           if (size_t(ci) >= rankOfChar.size()) rankOfChar.resize(size_t(ci) + 1, -1);
-          rankOfChar[size_t(ci)] = seqRank[gi];
+          rankOfChar[size_t(ci)] = plan.seqRank[gi];
         }
       }
     }
@@ -2706,13 +2385,13 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     a.origin = origin;
     a.clipLength = clipLength;
     a.haveLength = haveLength;
-    a.enableOut = anim.enableOut;
-    a.outUsable = outUsable;
-    a.inSpan = inSpan;
-    a.outSpan = outSpan;
-    a.sequenced = !seqCues.empty();
-    a.inStartFrame = inStartFrame;
-    a.inEndFrame = inEndFrame;
+    a.enableOut = params.anim.enableOut;
+    a.outUsable = plan.outUsable;
+    a.inSpan = plan.inSpan;
+    a.outSpan = plan.outSpan;
+    a.sequenced = !plan.seqCues.empty();
+    a.inStartFrame = plan.inStartFrame;
+    a.inEndFrame = plan.inEndFrame;
     // The Text tab's characters, for selecting them by clicking in the viewer.
     a.textOn = textOn;
     if (textOn) {
@@ -2738,52 +2417,11 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     rta::setAnalysisState(this, a);
   }
 
-  // --------------------------------------------------------- reveal range
-  //
-  // Which elements this clip introduces at all. Applied to the finished
-  // transforms, after the animation has had its say, because it says what EXISTS
-  // here rather than how anything moves -- so it composes with any Order,
-  // including a hand-written one.
-  {
-    const int first = std::max(1, _revealStart->getValueAtTime(args.time));
-    const int last = _singleElement->getValueAtTime(args.time)
-                         ? first
-                         : std::max(0, _revealEnd->getValueAtTime(args.time));
-    // `rank` is the entrance order, so the numbers here mean the same thing the
-    // reveal does -- including a hand-picked sequence.
-    rta::applyRevealRange(rank, first, last, _isolate->getValueAtTime(args.time), taps,
-                          &transforms);
-  }
-
-  // ------------------------------------------------------------- spacing
-  //
-  // The units the compositor draws are the animated groups as before, unless
-  // tracking has to move letters inside a word -- then they are characters, each
-  // still turning about its GROUP's centre so a word cannot burst apart.
-  //
-  // Leaving the default path on whole groups is not just thrift: a group is
-  // sampled as one sprite, so the antialiased edges where its letters meet still
-  // blend into each other. Split into characters, each samples only its own
-  // pixels and those inner edges change. Worth it when the letters are moving
-  // anyway, not worth paying for when nothing asked them to.
-  const rta::Segmentation* unitSeg = useSeg;
-  const float* pivotData = nullptr;
-  std::vector<rta::GroupTransform> unitTaps;
-  std::vector<float> pivots;
-  std::vector<rta::GroupTransform> spacedTaps;
-
-  if (spacing.any()) {
-    if (spacing.needsPerCharacter() && segChar && !segChar->empty()) {
-      unitSeg = segChar.get();
-    }
-    const std::vector<int> unitToGroup = rta::mapUnitsToGroups(*unitSeg, *useSeg);
-    const std::vector<float> offsets = rta::spacingOffsets(*unitSeg, spacing);
-    rta::applySpacing(*unitSeg, *useSeg, unitToGroup, offsets, transforms, taps, &spacedTaps,
-                      &pivots);
-    unitTaps.swap(spacedTaps);
-    pivotData = pivots.data();
-  }
-  const std::vector<rta::GroupTransform>& compTaps = spacing.any() ? unitTaps : transforms;
+  // What is drawn: the animated groups, or characters when spacing moves them.
+  const rta::Segmentation* const unitSeg = plan.unitSeg;
+  const std::vector<rta::GroupTransform>& compTaps = plan.drawTaps();
+  const float* const pivotData = plan.pivotData();
+  const int taps = plan.taps;
 
   const rta::RectI window = toLocal(args.renderWindow, common);
   const bool diagnostics = _showDiagnostics->getValueAtTime(args.time);

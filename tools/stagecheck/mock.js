@@ -94,7 +94,17 @@
             return keys.length;
         },
         uncounter: async ({ key, text }) => { Object.assign(store.find((x) => x.key === key).values, { counter: false, textString: text }); return true; },
-        describe: async () => ({ textFont: { options: ['Helvetica Neue'] } }),
+        // The preview engine's fonts, from tools/enginecheck/serve.js.
+        fonts: async () => (await fetch('/fonts')).text(),
+        fontFile: async ({ path }) => { const r = await fetch('/font?path=' + encodeURIComponent(path)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; },
+        describe: async () => {
+            const out = {};
+            let d = {};
+            try { d = await (await fetch('../enginecheck/defaults.json')).json(); } catch { /* a few controls will do */ }
+            for (const [k, v] of Object.entries(d)) out[k] = { type: Array.isArray(v) ? 'Point' : typeof v === 'string' ? 'Text' : 'Number', default: Array.isArray(v) ? 0 : v };
+            out.textFont = Object.assign({}, out.textFont, { options: ['Helvetica Neue', 'Georgia'] });
+            return out;
+        },
         playheadFrame: async () => window.mockPlayhead,
         onTop: async (on) => { window.mockOnTop = on; return on; },
         footage: async () => window.mockFootage || [],
@@ -214,6 +224,17 @@
         deleteLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = true; return true; },
         restoreLayout: async ({ name }) => { layouts.find((l) => l.name === name).trashed = false; return true; },
         placeLayout: async ({ name }) => { window.lastPlaced = name; return []; },
+        // mockPlaceFail: an id that is not placed.
+        placeDesign: async ({ timeline, layers }) => {
+            window.lastPlace = clone({ timeline, layers });
+            const at = (await window.ta.info()).playhead, shift = at - Math.min(...layers.map((l) => l.start));
+            return { at, made: layers.map((l) => {
+                if (l.id === window.mockPlaceFail) return { id: l.id, error: 'font not installed: X' };
+                const uid = 'p' + l.id + '-' + store.length;
+                store.push({ key: uid + '#TA', uid, tool: 'TA', name: 'Title', track: 5 + l.relTrack, start: l.start + shift, end: l.start + shift + l.length, leftOffset: 0, values: Object.assign({}, base, clone(l.values)) });
+                return { id: l.id, uid, track: 5 + l.relTrack };
+            }) };
+        },
         page: async () => window.mockPage || 'edit',
         fusionClipId: async () => null,
         fusionLayout: async () => ({ clip: null, group: null, layers: [] }),

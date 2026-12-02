@@ -1,5 +1,5 @@
 // Shared state and the calls every part of the window makes.
-/* global TA_SCHEMA */
+/* global TA_SCHEMA, Design */
 const $ = (id) => document.getElementById(id);
 
 const App = {
@@ -31,6 +31,7 @@ const App = {
     // (lib/layoutgroup.js); this.layout is { clip, group } then.
     page: 'edit',
     layout: null,
+    design: false,       // Design mode: titles not in Resolve yet (js/design.js)
     pageHistory: {},
 
     // V2 on the Edit page; L2 in a Fusion layout, or A·L2 with several.
@@ -109,7 +110,8 @@ const App = {
             if (l && l.fusion) arg = Object.assign({}, arg, { base: l.base || 0 });
         }
         this.busy++;
-        try { return await window.ta[name](arg); }
+        // In Design mode, the design answers for Resolve (js/design.js).
+        try { return this.design ? await Design.call(name, arg || {}) : await window.ta[name](arg); }
         catch (e) {
             // Titles deleted or undone in Resolve leave the panel; once, after
             // the burst of calls that found out.
@@ -245,7 +247,7 @@ const App = {
             this.bounds.clear();
             // The saved labels are a stand-in until a real node has been asked
             // this session: a newer plugin may have controls they lack.
-            if (layers.length && !this.describedLive) await this.describe(layers[0].key);
+            if (layers.length && !this.describedLive && !this.design) await this.describe(layers[0].key);
             // Start on Resolve's playhead when it is over the layers, else
             // where they have all come in.
             const inRange = layers.some((l) => this.info.playhead >= l.start && this.info.playhead < l.end);
@@ -253,7 +255,8 @@ const App = {
             this.gen++;
             // A Manual timing bar keeps its zoom but moves to the new layers.
             if (typeof Timebar !== 'undefined') Timebar.centerOnLayers();
-            this.status(layers.length ? `${layers.length} layer${layers.length > 1 ? 's' : ''} on "${this.info.name}"` : (mode === 'selection' ? 'No Text Animator titles selected' : 'No Text Animator titles at this frame'));
+            if (this.design) this.status(layers.length + ' layer' + (layers.length === 1 ? '' : 's') + ' in the design');
+            else this.status(layers.length ? `${layers.length} layer${layers.length > 1 ? 's' : ''} on "${this.info.name}"` : (mode === 'selection' ? 'No Text Animator titles selected' : 'No Text Animator titles at this frame'));
             this.emit('layers');
             this.emit('selection');
             this.emit('frame');
@@ -331,7 +334,7 @@ const App = {
 
     record(keys, values, opts) {
         const undo = opts.undo || 'both';
-        if (undo === 'none') return;
+        if (undo === 'none' || this.design) return;   // (a design undoes by itself)
         const before = {}, after = {};
         for (const k of keys) {
             const l = this.layer(k);
@@ -357,6 +360,7 @@ const App = {
     },
 
     async undo() {
+        if (this.design) return Design.undo();
         const e = this.history.pop();
         if (!e) { this.status('Nothing to undo in the panel'); return; }
         this.future.push(e);
@@ -366,6 +370,7 @@ const App = {
     },
 
     async redo() {
+        if (this.design) return Design.redo();
         const e = this.future.pop();
         if (!e) { this.status('Nothing to redo'); return; }
         this.history.push(e);
@@ -381,6 +386,7 @@ const App = {
             .map((l) => ({ uid: l.uid, start: l.start, end: l.end, track: l.track }));
         const before = spans();
         try { await fn(); } finally { await this.reload(); }
+        if (this.design) return;
         const after = spans();
         const changed = after.some((a) => { const b = before.find((x) => x.uid === a.uid); return b && (b.start !== a.start || b.end !== a.end || b.track !== a.track); });
         if (!changed) return;
@@ -497,7 +503,15 @@ const App = {
                 body.appendChild(inp);
                 setTimeout(() => inp.focus(), 0);
             }
-            const done = (ok) => { modal.classList.add('hidden'); resolve(ok && value ? value : null); };
+            // A list's dialog has nothing to type in: Enter and Esc answer it.
+            const keys = (e) => {
+                if (e.key !== 'Enter' && e.key !== 'Escape') return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (!e.repeat) done(e.key === 'Enter');
+            };
+            const done = (ok) => { window.removeEventListener('keydown', keys, true); modal.classList.add('hidden'); resolve(ok && value ? value : null); };
+            if (opts.kind === 'list') window.addEventListener('keydown', keys, true);
             $('modalOk').onclick = () => done(true);
             $('modalCancel').onclick = () => done(false);
             modal.classList.remove('hidden');

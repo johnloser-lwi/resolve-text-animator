@@ -48,6 +48,13 @@ struct FontFace {
 // first use; later calls return the same list.
 const std::vector<FontFace>& installedFonts();
 
+// For a host with no font folders of its own (the browser preview): the list
+// to use instead of looking, what looking in given folders finds, and the
+// font and picture files drawing wanted since the last call that were not there.
+void setInstalledFonts(std::vector<FontFace> faces);
+std::vector<FontFace> scanFonts(const std::vector<std::string>& directories);
+std::vector<std::string> missingFiles();
+
 // Family names, sorted, one each.
 std::vector<std::string> fontFamilies();
 

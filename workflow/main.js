@@ -136,6 +136,18 @@ ipcMain.handle('ta:pickFile', async (_e, arg) => {
     }
 });
 
+// The preview engine's fonts (js/engine.js): the list, and a file's bytes. Not
+// queued behind Resolve either: they only read files.
+const fonts = require('./lib/fonts');
+for (const [name, fn] of [['fonts', () => fonts.list()], ['fontFile', (arg) => fonts.read(String((arg && arg.path) || ''))]]) {
+    ipcMain.handle('ta:' + name, async (_e, arg) => {
+        try { return { ok: true, value: await fn(arg) }; } catch (e) {
+            log('error', name, String(e && e.stack || e));
+            return { ok: false, error: String(e && e.message || e) };
+        }
+    });
+}
+
 // The inspector's labels, ranges and options. Kept on disk too, so the panel
 // can lay out its inspector before any title is loaded.
 handle('describe', async ({ key }) => {
@@ -165,7 +177,11 @@ async function addLayer({ start, length, fromTrack, values }) {
     const [layer] = await timeline.layers('uids', [uid]);
     if (!layer) throw new Error('The new title has no Text Animator node.');
     if (values && Object.keys(values).length) {
-        await timeline.write(layer.key, values, 'both', 'Text Animator Layout: new title');
+        try { await timeline.write(layer.key, values, 'both', 'Text Animator Layout: new title'); } catch (e) {
+            // Not left behind as a plain title.
+            try { await timeline.remove([uid]); } catch { /* it stays */ }
+            throw e;
+        }
         layer.values = await timeline.read(layer.key);
     }
     return layer;
@@ -239,7 +255,8 @@ handle('layoutPreview', ({ name }) => {
     try { return JSON.parse(fs.readFileSync(previewFile(name), 'utf8')); } catch { return null; }
 });
 
-// preview: { uids, frames, fps } -- the clips and the timeline frames to show.
+// preview: { uids, frames, fps } -- the clips and the timeline frames to show
+// -- or { images }, drawn by the window (a design has no clips to render).
 handle('saveLayout', async ({ name, layout, preview }) => {
     const n = safeName(name);
     if (!n) throw new Error('A layout needs a name.');
@@ -247,7 +264,7 @@ handle('saveLayout', async ({ name, layout, preview }) => {
     fs.rmSync(previewFile(n), { force: true });
     if (preview && preview.frames && preview.frames.length) {
         try {
-            const frames = await timeline.composite(preview.uids, preview.frames, 400);
+            const frames = preview.images || await timeline.composite(preview.uids, preview.frames, 400);
             fs.writeFileSync(previewFile(n), JSON.stringify({ fps: preview.fps || 24, step: preview.step || 1, frames }));
         } catch (e) {
             log('saveLayout: no preview', String(e && e.stack || e));
@@ -288,17 +305,45 @@ handle('placeLayout', async ({ name, fromTrack }) => {
     const firstClip = Math.min(...layout.layers.map((l) => l.relStart));
     if (base + firstClip < info.start) base = info.start - firstClip;
     const out = [];
-    let track = fromTrack || 2;
-    const sorted = [...layout.layers].sort((a, b) => a.relTrack - b.relTrack || a.relStart - b.relStart);
-    let lastRel = null;
-    for (const l of sorted) {
+    await placeLayers(layout.layers.map((l) => Object.assign({}, l, { start: base + l.relStart })), fromTrack || 2, (_l, layer, err) => {
+        if (err) throw err;
+        out.push(layer);
+    });
+    return out;
+});
+
+// Titles made one by one, bottom first, keeping their order from track to
+// track: layers [{ start, length, relTrack, values, atLeast }] (atLeast: the
+// lowest track it may go on). done(layer, made, error).
+async function placeLayers(layers, fromTrack, done) {
+    let track = fromTrack, lastRel = null;
+    for (const l of [...layers].sort((a, b) => a.relTrack - b.relTrack || a.start - b.start)) {
         if (lastRel !== null && l.relTrack !== lastRel) track++;
         lastRel = l.relTrack;
-        const layer = await addLayer({ start: base + l.relStart, length: l.length, fromTrack: track, values: l.values });
-        track = layer.track;
-        out.push(layer);
+        track = Math.max(track, l.atLeast || 0);
+        let made = null, err = null;
+        try { made = await addLayer({ start: l.start, length: l.length, fromTrack: track, values: l.values }); } catch (e) { err = e; }
+        if (made) track = made.track;
+        done(l, made, err);
     }
-    return out;
+}
+
+// A design's titles (js/design.js) made in the timeline it was designed on,
+// the first starting at Resolve's playhead (read now) and the others as far
+// from it as they are in the design, each on its own track there or above.
+// Answers { at, made: [{ id, uid, track }] or [{ id, error }] }: one that
+// fails stops none of the rest.
+handle('placeDesign', async ({ timeline: uid, layers, fromTrack }) => {
+    const info = await timeline.info();
+    if (info.uid !== uid) throw new Error('Another timeline is open in Resolve: open the one this was designed on.');
+    const shift = info.playhead - Math.min(...layers.map((l) => l.start));
+    const made = [];
+    const moved = layers.map((l) => Object.assign({}, l, { start: l.start + shift, atLeast: l.relTrack }));
+    await placeLayers(moved, fromTrack || 2, (l, layer, err) => {
+        if (err) log('placeDesign', String(err && err.stack || err));
+        made.push(layer ? { id: l.id, uid: layer.uid, track: layer.track } : { id: l.id, error: String(err && err.message || err) });
+    });
+    return { at: info.playhead, made };
 });
 
 // Effects: sets of Fusion nodes kept as templates (<name>.json: name, the

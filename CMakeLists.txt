@@ -32,6 +32,7 @@ add_library(rta_core STATIC
   src/compositor.cpp
   src/diagnostics.cpp
   src/text_engine.cpp
+  src/title.cpp
 )
 target_include_directories(rta_core PUBLIC src)
 # stb_truetype, for the Text tab's fonts (text_engine.cpp).

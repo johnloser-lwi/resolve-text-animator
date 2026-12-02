@@ -476,8 +476,10 @@ class Timeline {
     async freeTrack(tl, from, start, end, ignoreUid) {
         const n = Number(await tl.GetTrackCount('video'));
         for (let t = Math.max(1, from); t <= n; t++) if (await this.trackFree(tl, t, start, end, ignoreUid)) return t;
-        await tl.AddTrack('video');
-        return n + 1;
+        // (A track further up than the next: the ones between are made too.)
+        const top = Math.max(n + 1, from);
+        for (let t = n; t < top; t++) await tl.AddTrack('video');
+        return top;
     }
 
     // A new Text Animator Title over [start, start + length), on the lowest

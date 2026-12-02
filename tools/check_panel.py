@@ -11,12 +11,15 @@ them with src/plugin.cpp and fails with a list of what to fix.
 
 Run by build.sh and build.ps1 on every build.
 """
+import importlib.util
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "src" / "plugin.cpp"
+ENGINE_STAMP = ROOT / "tools" / "engine" / "stamp.py"
+ENGINE_FROM = ROOT / "workflow" / "engine" / "built-from.txt"
 SCHEMA = ROOT / "workflow" / "js" / "schema.js"
 QUICK = ROOT / "workflow" / "js" / "quick.js"
 
@@ -108,6 +111,14 @@ def anim_defaults(quick):
     return out
 
 
+def engine_stale():
+    """True if the preview engine was built from other sources than these."""
+    spec = importlib.util.spec_from_file_location("engine_stamp", ENGINE_STAMP)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return not ENGINE_FROM.exists() or ENGINE_FROM.read_text().strip() != mod.stamp()
+
+
 def main():
     src = PLUGIN.read_text(encoding="utf-8")
     plugin = plugin_params(src)
@@ -135,6 +146,10 @@ def main():
         elif name in defaults and defaults[name] != value:
             problems.append("Quick Effects resets %s to %r, but the plugin's default is %r "
                             "(ANIM_DEFAULTS in workflow/js/quick.js)." % (name, value, defaults[name]))
+
+    if engine_stale():
+        problems.append("The preview engine (workflow/engine) was built before the plugin's core last changed."
+                        "\n    Run tools/engine/build.sh (needs Emscripten: brew install emscripten).")
 
     if problems:
         print("Text Animator Layout panel is out of step with the plugin:")

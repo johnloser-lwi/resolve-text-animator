@@ -150,6 +150,6 @@ const Split = {
             return;
         }
         await App.load('uids', made);
-        App.status('Split into ' + made.length + ' ' + this.NAMES[mode] + ' titles on V' + (l.track + 1) + ' up; the original is turned off on V' + l.track);
+        App.status('Split into ' + made.length + ' ' + this.NAMES[mode] + ' titles on V' + (l.track + 1) + ' up' + (App.design ? ' in place of the original' : '; the original is turned off on V' + l.track));
     },
 };

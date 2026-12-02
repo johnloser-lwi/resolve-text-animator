@@ -1,6 +1,6 @@
 // Wiring: the toolbar, the layer list, the transport, the keyboard, and
 // following Resolve's timeline selection.
-/* global App, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, Split, $ */
+/* global Design, TA_ENGINE, App, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, Split, $ */
 
 function renderLayers() {
     const ul = $('layerList');
@@ -68,23 +68,28 @@ async function carryEffect(from, layer) {
 }
 
 async function addText() {
-    if (!App.info) await App.refreshInfo();
     const ref = App.selectedLayers()[0];
+    // A title starts at Resolve's playhead (in Design, at the design's own). A
+    // layout's new layer runs with the one selected, or starts at the frame shown.
+    const layered = App.page === 'fusion' || (ref && ref.fusion);
+    if (!App.info || !layered) { try { await App.refreshInfo(); } catch (e) { App.status(e.message, true); return; } }
     const fps = App.info.fps;
-    const start = ref ? ref.start : App.frame || App.info.playhead;
+    const start = layered && ref ? ref.start : layered || App.design ? App.frame || App.info.playhead : App.info.playhead;
     const length = ref ? ref.end - ref.start : Math.round(fps * 5);
+    const over = ref && ref.start < start + length && ref.end > start;
     // The Edit page's Layout flavour: a layer in the selected layer's layout,
     // or a new layout clip (a Fusion Composition with a layout in it).
-    const kind = App.page === 'edit' ? $('newKind').value : 'title';
+    const kind = App.page === 'edit' && !App.design ? $('newKind').value : 'title';
     let values = { textString: 'New Text' };
     if (ref) {
         values = App.copyValues(ref);
         values.textString = 'New Text';
         values.textStyles = '';
+        // Under the selected one when both show at once.
         const c = ref.values.textCenter || [0.5, 0.5];
-        values.textCenter = [c[0], Math.max(0.08, c[1] - 0.15)];
+        if (over) values.textCenter = [c[0], Math.max(0.08, c[1] - 0.15)];
     }
-    const fromTrack = ref ? Math.max(...App.selectedLayers().map((l) => l.track)) + 1 : 2;
+    const fromTrack = over ? Math.max(...App.selectedLayers().map((l) => l.track)) + 1 : 2;
     if (kind === 'layout' && !(ref && ref.fusion)) {
         App.status('Making a layout clip (Resolve shows the Fusion page for a moment)…');
         try {
@@ -92,6 +97,7 @@ async function addText() {
             App.layers.push(...layers);
             App.selected = new Set(layers.map((l) => l.key));
             App.gen++;
+            if (layers.length && (App.frame < layers[0].start || App.frame >= layers[0].end)) App.frame = layers[0].start;
             App.status('Added a layout clip on V' + (layers[0] ? layers[0].clipTrack : '?'));
             App.emit('layers'); App.emit('selection'); App.emit('frame');
         } catch (e) { App.status(e.message, true); }
@@ -104,8 +110,8 @@ async function addText() {
         await carryEffect(ref, layer);
         App.layers.push(layer);
         App.selected = new Set([layer.key]);
-        App.frame = Math.max(App.frame, layer.start);
-        if (!App.describedLive) await App.describe(layer.key);
+        if (App.frame < layer.start || App.frame >= layer.end) App.frame = layer.start;
+        if (!App.describedLive && !App.design) await App.describe(layer.key);
         App.gen++;
         App.status('Added a title on V' + layer.track + (layer.values.effect ? ', with "' + layer.values.effect + '"' : ''));
         App.emit('layers'); App.emit('selection'); App.emit('frame');
@@ -225,7 +231,7 @@ async function del() {
     const sel = App.selectedLayers();
     const uids = [...new Set(sel.map((l) => l.uid))];
     if (!uids.length) return;
-    const ok = await App.dialog('Delete ' + uids.length + ' title' + (uids.length > 1 ? 's' : '') + ' from the timeline?', { kind: 'list', items: ['Delete'], value: 'Delete' });
+    const ok = App.design || await App.dialog('Delete ' + uids.length + ' title' + (uids.length > 1 ? 's' : '') + ' from the timeline?', { kind: 'list', items: ['Delete'], value: 'Delete' });
     if (!ok) return;
     try { await App.call('remove', { uids }); } catch (e) { App.status(e.message, true); }
     App.layers = App.layers.filter((l) => !uids.includes(l.uid));
@@ -265,6 +271,14 @@ async function pollPage() {
 }
 
 async function pollSelection() {
+    if (App.design) {
+        // Only the playheads: nothing else there is Resolve's.
+        if (App.busy || Stage.playing || Stage.drag) return;
+        try { await App.refreshResolveFrame(); } catch { return; }
+        syncPull();
+        syncPush();
+        return;
+    }
     await pollPage();
     // Sync: what Resolve did since, and the panel's frame after playing.
     if (Sync.on && !App.busy && !Stage.playing) {
@@ -419,6 +433,10 @@ function initMenus() {
     }
     document.addEventListener('click', close);
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    // The keys beside the menu items, as they are on Windows.
+    if (!/^Mac/.test(navigator.platform)) {
+        for (const b of document.querySelectorAll('.mlist [data-key]')) b.dataset.key = b.dataset.key.replace('⌘', 'Ctrl+').replace('⌥', 'Alt+').replace('⌫', 'Del');
+    }
 }
 
 function menuNeeds() {
@@ -430,9 +448,23 @@ function menuNeeds() {
     }
 }
 
-function typing() {
+// Text being typed takes every key. A slider, checkbox or menu in focus takes
+// the plain ones only: Delete and those with Cmd, Ctrl or Alt are still shortcuts.
+function typing(e) {
     const a = document.activeElement;
-    return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT');
+    if (!a) return false;
+    if (a.tagName === 'SELECT' || (a.tagName === 'INPUT' && ['range', 'checkbox', 'radio', 'color', 'button'].includes(a.type))) {
+        return !(e.metaKey || e.ctrlKey || e.altKey || e.key === 'Delete' || e.key === 'Backspace');
+    }
+    return a.tagName === 'INPUT' || a.tagName === 'TEXTAREA';
+}
+
+// Shortcuts that change clips run one after the other: each works on what
+// the one before left. A held key counts once.
+let acting = Promise.resolve();
+function act(e, fn) {
+    e.preventDefault();
+    if (!e.repeat) acting = acting.then(fn).catch((err) => App.status(err.message, true));
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
@@ -466,7 +498,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         if (want && img.getAttribute('src') !== want) img.src = want;
         if (!want) img.removeAttribute('src');
         img.style.opacity = String($('refOpacity').value / 100);
-        const over = App.showFootage && App.hasFootage(App.frame);
+        const over = App.showFootage && App.hasFootage(App.frame) && !Stage.fast();
         img.style.visibility = want && !over ? 'visible' : 'hidden';
         $('refInfo').textContent = r ? App.tc(r.frame) + (want && over ? ' (hidden over footage)' : '') : '';
         Stage.layout();
@@ -475,7 +507,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     App.on('frame', () => {
         const img = $('refImg');
         if (!img.getAttribute('src')) return;
-        const over = App.showFootage && App.hasFootage(App.frame);
+        const over = App.showFootage && App.hasFootage(App.frame) && !Stage.fast();
         img.style.visibility = over ? 'hidden' : 'visible';
         $('refInfo').textContent = App.tc(App.reference.frame) + (over ? ' (hidden over footage)' : '');
     });
@@ -522,8 +554,22 @@ window.addEventListener('DOMContentLoaded', async () => {
     };
     $('footageSw').onchange = applyFootage;
     try { $('sound').checked = localStorage.getItem('ta.sound') !== '0'; } catch { /* default on */ }
+    Sound.initGain();
     $('sound').onchange = () => { try { localStorage.setItem('ta.sound', $('sound').checked ? '1' : '0'); } catch { /* per-viewer */ } if (!$('sound').checked) Sound.stop(); };
     applyFootage();
+    // Fast preview: the stage drawn by the preview engine, remembered too.
+    try { $('fastPreview').checked = localStorage.getItem('ta.fast') === '1'; } catch { /* default off */ }
+    $('fastPreview').onchange = () => {
+        try { localStorage.setItem('ta.fast', $('fastPreview').checked ? '1' : '0'); } catch { /* per-viewer */ }
+        App.emit('reference');
+        Stage.request();
+    };
+    Design.init();
+    TA_ENGINE.init({ fonts: () => window.ta.fonts(), file: (p) => window.ta.fontFile({ path: p }) })
+        .then(() => { App.emit('reference'); Stage.request(); }, (e) => {
+            $('design').disabled = $('fastPreview').disabled = true;
+            App.status('The preview engine did not start: ' + e.message, true);
+        });
     // Keep on Top, remembered between sessions.
     try { $('onTop').checked = localStorage.getItem('ta.onTop') === '1'; } catch { /* default off */ }
     const applyOnTop = () => window.ta.onTop($('onTop').checked).catch(() => {});
@@ -543,21 +589,26 @@ window.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('keyup', (e) => { if (e.key === 'c' || e.key === 'C') Timebar.skim(false); });
     window.addEventListener('blur', () => Timebar.skim(false));
     window.addEventListener('keydown', (e) => {
-        if (typing() || !$('modal').classList.contains('hidden') || Layouts.open) return;
+        if (typing(e) || !$('modal').classList.contains('hidden') || Layouts.open) return;
         const step = e.shiftKey ? 10 : 1;
+        const cmd = e.metaKey || e.ctrlKey, plain = !cmd && !e.altKey;
         if (e.key === ' ') { e.preventDefault(); Stage.togglePlay(); }
+        else if (e.altKey && !cmd && e.key === 'ArrowUp') act(e, () => changeTrack(1));
+        else if (e.altKey && !cmd && e.key === 'ArrowDown') act(e, () => changeTrack(-1));
+        else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.altKey) act(e, del);
+        else if ((e.key === 't' || e.key === 'T') && plain) act(e, addText);
         else if (e.key === 'ArrowLeft') { e.preventDefault(); Stage.nudge(-step, 0); }
         else if (e.key === 'ArrowRight') { e.preventDefault(); Stage.nudge(step, 0); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); Stage.nudge(0, -step); }
         else if (e.key === 'ArrowDown') { e.preventDefault(); Stage.nudge(0, step); }
         else if (e.key === ',') App.setFrame(App.frame - step);
         else if (e.key === '.') App.setFrame(App.frame + step);
-        else if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); App.select(App.layers.map((l) => l.key)); }
-        else if ((e.metaKey || e.ctrlKey) && e.key === 'd') { e.preventDefault(); duplicate(); }
-        else if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) App.redo(); else App.undo(); }
-        else if ((e.key === 'z' || e.key === 'Z') && !e.metaKey && !e.ctrlKey && !e.altKey) Timebar.fit();
-        else if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !e.altKey) { if (!e.repeat) Timebar.skim(true); }
-        else if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !e.altKey) { if (e.shiftKey) Quick.seqBack(); else Quick.seqNext(); }
+        else if (cmd && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); App.select(e.shiftKey ? [] : App.layers.map((l) => l.key)); }
+        else if (cmd && (e.key === 'd' || e.key === 'D')) act(e, duplicate);
+        else if (cmd && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) App.redo(); else App.undo(); }
+        else if ((e.key === 'z' || e.key === 'Z') && plain) Timebar.fit();
+        else if ((e.key === 'c' || e.key === 'C') && plain) { if (!e.repeat) Timebar.skim(true); }
+        else if ((e.key === 'n' || e.key === 'N') && plain) { if (e.shiftKey) Quick.seqBack(); else Quick.seqNext(); }
         else if (e.key === 'Escape') App.select([]);
         else if (e.key === 'Enter' && App.selected.size === 1) { e.preventDefault(); Stage.editText(App.selectedLayers()[0]); }
     });

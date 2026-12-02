@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Engine check</title>
+<style>body{background:#1b1b1d;color:#ddd;font:13px system-ui;margin:16px} canvas{background:#000;max-width:48%} pre{font:12px ui-monospace,monospace}</style>
+<p>The preview engine against frames Resolve rendered of the same titles (build/enginecheck/base).</p>
+<canvas id="a"></canvas> <canvas id="b"></canvas>
+<pre id="out"></pre>
+<script src="../../workflow/engine/ta-engine.js"></script>
+<script src="../../workflow/js/engine.js"></script>
+<script>
+const E = TA_ENGINE, W = 1920, H = 1080;
+let C, D;
+const ready = (async () => {
+    C = await (await fetch('cases.json')).json();
+    D = await (await fetch('defaults.json')).json();
+    await E.init({
+        fonts: async () => (await fetch('/fonts')).text(),
+        file: async (p) => { const r = await fetch('/font?path=' + encodeURIComponent(p)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; },
+    });
+    return E.families.size;
+})();
+function valuesOf(name) {
+    const v = Object.assign({}, D, C.defaults, C.cases[name]);
+    v.fontFamily = v.textFontName; v.fontStyle = v.textStyleName;
+    return v;
+}
+// The engine's frame over black, once its fonts are in.
+async function engineFrame(name, f, length, w = W, h = H) {
+    const layers = [{ key: name, values: valuesOf(name), frames: f, length }];
+    E.render(layers, w, h, h / H);
+    while (E.fetching) await new Promise((r) => setTimeout(r, 5));
+    const { image } = E.render(layers, w, h, h / H);
+    const d = image.data;
+    for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; d[i] *= a; d[i + 1] *= a; d[i + 2] *= a; d[i + 3] = 255; }
+    return image;
+}
+async function resolveFrame(dir, name, f) {
+    const i = new Image(); i.src = '../../build/enginecheck/' + dir + '/' + name + '-' + f + '.png'; await i.decode();
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(i, 0, 0);
+    return g.getImageData(0, 0, W, H);
+}
+function diff(a, b) {
+    let sum = 0, ink = 0, max = 0, big = 0;
+    for (let i = 0; i < a.length; i += 4) for (let c = 0; c < 3; c++) {
+        const d = Math.abs(a[i + c] - b[i + c]); sum += d; ink += Math.max(a[i + c], b[i + c]); if (d > max) max = d; if (d > 12) big++;
+    }
+    return { ofInk: ink ? +(sum / ink).toFixed(4) : 0, max, big };
+}
+async function run(dir = 'base', length = C.clip, only) {
+    const out = {};
+    for (const name of only || Object.keys(C.cases)) {
+        out[name] = [];
+        for (const f of C.frames) { const r = diff((await engineFrame(name, f, length)).data, (await resolveFrame(dir, name, f)).data); out[name].push(r.ofInk + '/' + r.max); }
+    }
+    return out;
+}
+async function show(name, f, length = C.clip, dir = 'base') {
+    const A = await engineFrame(name, f, length), B = await resolveFrame(dir, name, f);
+    for (const [id, im] of [['a', A], ['b', B]]) { const c = document.getElementById(id); c.width = W; c.height = H; c.getContext('2d').putImageData(im, 0, 0); }
+    return diff(A.data, B.data);
+}
+</script>

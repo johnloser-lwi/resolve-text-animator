@@ -1,6 +1,7 @@
-// The stage: Resolve's own render of the frame, with the layers' boxes over
-// it to select, drag, snap and align.
-/* global App, $, Sound, Inspector, Overlays */
+// The stage: Resolve's own render of the frame -- or, in Design mode and with Fast
+// preview, the preview engine's (engine.js) -- with the layers' boxes over it
+// to select, drag, snap and align.
+/* global App, $, Sound, Inspector, Overlays, TA_ENGINE, Counter */
 const Stage = {
     cache: new Map(),       // `${gen}:${frame}:${size}` -> data URL
     inflight: false,
@@ -26,8 +27,9 @@ const Stage = {
         $('boxes').addEventListener('change', () => this.draw());
         document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => this.align(b.dataset.align)));
         App.on('frame', () => this.request());
-        App.on('values', () => this.draw());
+        App.on('values', () => { this.draw(); if (this.fast()) this.drawSoon(); });
         App.on('selection', () => this.draw());
+        TA_ENGINE.onFiles = () => { this.settled.clear(); if (this.fast()) this.drawSoon(); };
         App.on('layers', () => { this.layout(); this.request(); });
     },
 
@@ -40,7 +42,7 @@ const Stage = {
         let w = AW, h = w / aspect;
         if (h > AH) { h = AH; w = h * aspect; }
         this.rect = { x: Math.round(lead + (AW - w) / 2), y: Math.round(lead + (AH - h) / 2), w: Math.round(w), h: Math.round(h) };
-        for (const el of [this.img, $('refImg')]) Object.assign(el.style, { left: this.rect.x + 'px', top: this.rect.y + 'px', width: this.rect.w + 'px', height: this.rect.h + 'px' });
+        for (const el of [this.img, $('refImg'), $('engineCv')]) Object.assign(el.style, { left: this.rect.x + 'px', top: this.rect.y + 'px', width: this.rect.w + 'px', height: this.rect.h + 'px' });
         const dpr = window.devicePixelRatio || 1;
         this.canvas.width = Math.round(W * dpr);
         this.canvas.height = Math.round(H * dpr);
@@ -56,10 +58,120 @@ const Stage = {
         return Math.min(1920, Math.max(320, Math.ceil(Math.max(this.rect.w, this.rect.h) * dpr / 64) * 64));
     },
 
+    // --- the preview engine's picture ---------------------------------------
+    settled: new Map(),     // layer key -> { sig, box }: where a layer not showing has come in
+    fastSize: 960,          // the long side while something moves; its full size at rest
+
+    // Is the stage drawn here rather than by Resolve?
+    fast() { return !!(App.info && TA_ENGINE.ready && App.page !== 'other' && (App.design || $('fastPreview').checked)); },
+
+    // Frames from the layer's start, and the length the plugin is told: a
+    // title's is its last frame (a 120-frame clip is 119 long to Fusion), a
+    // layout layer's is what the panel set.
+    engineLayer(l, f) {
+        let values = l.values;
+        const c = Counter.of(l);
+        if (c) values = Object.assign({}, values, { textString: Counter.textAt(c, f - l.start) });
+        return { key: l.key, values, frames: f - l.start, length: l.end - l.start - (l.fusion ? 0 : 1) };
+    },
+
+    // The picture's size for a long side of `long`.
+    engineDims(long) {
+        const k = Math.min(1, long / Math.max(App.info.width, App.info.height));
+        return { w: Math.max(2, Math.round(App.info.width * k)), h: Math.max(2, Math.round(App.info.height * k)), k };
+    },
+
+    // Where a layer that does not show at this frame is once it has come in.
+    settledBox(l, d) {
+        const f = App.settledFrame([l]);
+        const sig = TA_ENGINE.controls(l.values) + '|' + (f - l.start) + '|' + (l.end - l.start) + '|' + App.info.width + 'x' + App.info.height;
+        const had = this.settled.get(l.key);
+        if (had && had.sig === sig) return had.box;
+        const box = TA_ENGINE.measure(this.engineLayer(l, f), d.w, d.h, d.k);
+        this.settled.set(l.key, { sig, box });
+        return box;
+    },
+
+    // Draws frame f now, and works out the boxes from it.
+    drawFast(f, long) {
+        const d = this.engineDims(long);
+        const on = App.layers.filter((l) => !l.off && f >= l.start && f < l.end).sort((a, b) => a.track - b.track);
+        const r = TA_ENGINE.render(on.map((l) => this.engineLayer(l, f)), d.w, d.h, d.k);
+        const cv = $('engineCv');
+        if (cv.width !== d.w || cv.height !== d.h) { cv.width = d.w; cv.height = d.h; }
+        cv.getContext('2d').putImageData(r.image, 0, 0);
+        this.shown = { frame: f, gen: App.gen };
+        this.showFast();
+        if (this.drag) return;   // a drag moves the boxes itself
+        TA_ENGINE.keep(new Set(App.layers.map((l) => l.key)));
+        for (const l of App.layers) {
+            const b = r.boxes.get(l.key);
+            if (b) App.bounds.set(l.key, Object.assign(b, { estimated: false }));
+            else if (!this.playing) {
+                const s = this.settledBox(l, d);
+                App.bounds.set(l.key, s ? Object.assign({}, s, { estimated: true }) : null);
+            }
+        }
+        this.draw();
+    },
+
+    // Draws the panel's frame in the next moment: small at once, then at full
+    // size when nothing has changed for a while.
+    drawSoon() {
+        if (this.playing) return;
+        clearTimeout(this.restTimer);
+        if (!this.soon) {
+            this.soon = true;
+            setTimeout(() => {
+                this.soon = false;
+                if (!this.fast() || this.playing) return;
+                this.drawFast(App.frame, Math.min(this.fastSize, this.size()));
+                if (this.size() <= this.fastSize) return;
+                clearTimeout(this.restTimer);
+                this.restTimer = setTimeout(() => { if (this.fast() && !this.playing && !this.drag) this.drawFast(App.frame, this.size()); }, 180);
+            }, 0);
+        }
+    },
+
+    // Which picture shows, and what it leaves out.
+    showFast() {
+        const fast = this.fast();
+        document.body.classList.toggle('fast', fast);
+        const left = fast && !App.design ? App.layers.filter((l) => l.values.effect).length : 0;
+        $('fastNote').classList.toggle('hidden', !left);
+        $('fastNote').textContent = left ? 'Fast preview · effects not shown' : '';
+    },
+
+    // The layers alone at a frame, as a JPEG (a saved layout's preview).
+    picture(layers, f, long) {
+        const d = this.engineDims(long);
+        const on = layers.filter((l) => f >= l.start && f < l.end).sort((a, b) => a.track - b.track);
+        const { image } = TA_ENGINE.render(on.map((l) => this.engineLayer(l, f)), d.w, d.h, d.k);
+        const part = Object.assign(document.createElement('canvas'), { width: d.w, height: d.h });
+        part.getContext('2d').putImageData(image, 0, 0);
+        const c = Object.assign(document.createElement('canvas'), { width: d.w, height: d.h }), g = c.getContext('2d');
+        g.fillStyle = '#000';
+        g.fillRect(0, 0, d.w, d.h);
+        g.drawImage(part, 0, 0);
+        return c.toDataURL('image/jpeg', 0.85);
+    },
+
+    // Frame f ready to be put on the stage: a function that shows it.
+    async ready(f, size) {
+        if (this.fast()) {
+            await new Promise((res) => setTimeout(res, 0));   // the window's turn
+            return () => this.drawFast(f, size);
+        }
+        const g = App.gen, url = await this.frameUrl(f, size);
+        return () => this.show(url, f, g);
+    },
+
     // Fetches the panel's frame from Resolve; a request while one is out is
     // folded into the next.
     async request() {
         if (!App.info || this.playing) return;
+        this.showFast();
+        if (this.fast()) { this.drawSoon(); return; }
         if (this.inflight) { this.dirty = true; return; }
         const f = App.frame, g = App.gen, size = this.size();
         if (this.cache.has(this.key(f, size))) {
@@ -93,6 +205,7 @@ const Stage = {
     // drawn dashed.
     async updateBounds() {
         if (this.drag || this.playing) return;
+        if (this.fast()) { this.drawSoon(); return; }
         const job = ++this.boundsJob, f = App.frame, g = App.gen;
         const order = [...App.layers].sort((a, b) => (App.selected.has(b.key) ? 1 : 0) - (App.selected.has(a.key) ? 1 : 0));
         for (const l of order) {
@@ -682,15 +795,14 @@ const Stage = {
             return;
         }
         while (this.playing) {
-            const g = App.gen;
-            let url;
-            try { url = await this.frameUrl(f, size); } catch (e) { App.status(e.message, true); break; }
+            let put;
+            try { put = await this.ready(f, size); } catch (e) { App.status(e.message, true); break; }
             const wait = due - performance.now();
             if (wait > 0) await new Promise((res) => setTimeout(res, wait));
             if (!this.playing) break;
-            this.show(url, f, g);
+            put();
             App.frame = f;
-            App.bounds.clear();
+            if (!this.fast()) App.bounds.clear();
             App.emit('frame');
             due = Math.max(due + 1000 / fps, performance.now() - 1000 / fps);
             f = f + 1 >= hi ? lo : f + 1;
@@ -752,13 +864,13 @@ const Stage = {
                 await new Promise((res) => setTimeout(res, Math.max(1, t0 + (target - from + 1) * 1000 / fps - performance.now())));
                 continue;
             }
-            let url;
-            try { url = await this.frameUrl(target, size); } catch (e) { App.status(e.message, true); break; }
+            let put;
+            try { put = await this.ready(target, size); } catch (e) { App.status(e.message, true); break; }
             if (!this.playing) break;
-            this.show(url, target, App.gen);
+            put();
             shown = target;
             App.frame = target;
-            App.bounds.clear();
+            if (!this.fast()) App.bounds.clear();
             App.emit('frame');
         }
     },

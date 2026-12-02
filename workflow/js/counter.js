@@ -105,11 +105,19 @@
         return out;
     }
 
+    // The text at a frame of the clip (the preview engine's: Fusion has keys).
+    function textAt(s, frame) {
+        const ks = keys(s, s.start || 0, 0);
+        let t = ks.length ? ks[0][1] : '';
+        for (const [f, x] of ks) if (f <= frame) t = x;
+        return t;
+    }
+
     // The text a removed counter leaves: its final value, unpadded.
     function finalText(s) { return fill(s.text, formatNumber(s.to, s)); }
 
     const Counter = {
-        DEFAULTS, formatNumber, fill, pad, values, keys, finalText,
+        DEFAULTS, formatNumber, fill, pad, values, keys, textAt, finalText,
 
         // The settings a layer counts with, or null.
         of(l) { return l && l.values.counter && l.values.counter.from !== undefined ? l.values.counter : null; },

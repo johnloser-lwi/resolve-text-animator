@@ -295,7 +295,7 @@
 
         // Counter: the dialog, and a way back.
         counterSection(h) {
-            const el = h('div', 'qsec');
+            const el = h('div', 'qsec not-design');   // keys on the Fusion node
             el.appendChild(h('div', 'qhead', 'Counter'));
             const btns = h('div', 'qseqbtns');
             this.ctrBtn = h('button', 'qseqnext', 'Counter…');
