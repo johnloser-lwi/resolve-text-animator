@@ -6,7 +6,8 @@
 // Click a clip to select it (Shift or Cmd: add or take away), click empty
 // space to select nothing, drag across empty space for a box selection. Drag
 // a clip to move it in time, its right edge to change its length, its left
-// edge to change its start; drag the ruler to scrub. The grip above resizes
+// edge to change its start: one of several selected takes the others along,
+// and Alt staggers them. Drag the ruler to scrub. The grip above resizes
 // the bar (double-click: fit every track); with more tracks than fit, the
 // wheel scrolls the rows.
 //
@@ -47,6 +48,8 @@ const Timebar = {
         // The middle button pans (as in Resolve), so no browser autoscroll.
         this.canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
         this.canvas.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+        // Alt pressed or let go while the pointer rests.
+        for (const w of ['keydown', 'keyup']) window.addEventListener(w, (e) => { if (e.key === 'Alt' && this.drag && this.drag.items) { this.drag.alt = w === 'keydown'; this.draw(); } });
         this.initGrip($('tbGrip'));
         for (const w of ['layers', 'selection', 'values', 'frame']) App.on(w, () => this.draw());
     },
@@ -281,9 +284,7 @@ const Timebar = {
     drawClip(c, g, l, y, h) {
         const sel = App.selected.has(l.key);
         let s = l.start, e = l.end;
-        if (this.drag && this.drag.kind === 'move' && this.drag.uids.has(l.uid)) { s += this.drag.df; e += this.drag.df; }
-        if (this.drag && this.drag.kind === 'length' && this.drag.uid === l.uid) e = Math.max(s + 1, e + this.drag.df);
-        if (this.drag && this.drag.kind === 'start' && this.drag.uid === l.uid) s = Math.min(e - 1, s + this.drag.df);
+        if (this.drag && this.drag.items) [s, e] = this.dragged(this.drag, l);
         const x1 = g.x(s), x2 = g.x(e);
         c.fillStyle = sel ? '#5a3a2a' : '#3a3a40';
         c.fillRect(x1, y, x2 - x1, h);
@@ -354,17 +355,44 @@ const Timebar = {
             this.drag = { kind: 'scrub' };
             App.setFrame(h.g.f(h.x));
         } else if (h.l && h.edge) {
-            this.drag = { kind: 'length', uid: h.l.uid, x0: h.x, df: 0, g: h.g, layer: h.l };
+            this.drag = { kind: 'length', uid: h.l.uid, items: this.dragItems(h.l, 'length'), x0: h.x, df: 0, g: h.g };
         } else if (h.l && h.edgeL) {
-            this.drag = { kind: 'start', uid: h.l.uid, x0: h.x, df: 0, g: h.g, layer: h.l };
+            this.drag = { kind: 'start', uid: h.l.uid, items: this.dragItems(h.l, 'start'), x0: h.x, df: 0, g: h.g };
         } else if (h.l) {
             if (add) App.select([h.l.key], 'toggle');
             else if (!App.selected.has(h.l.key)) App.select([h.l.key]);
-            const uids = new Set(App.selectedLayers().map((l) => l.uid));
-            this.drag = { kind: 'move', uids, x0: h.x, df: 0, g: h.g, hitKey: h.l.key, add };
+            // (Nothing, for a clip just taken out of the selection.)
+            const items = App.selected.has(h.l.key) ? this.dragItems(h.l, 'move') : [];
+            this.drag = { kind: 'move', uid: h.l.uid, items, x0: h.x, df: 0, g: h.g, hitKey: h.l.key, add };
         } else {
             this.drag = { kind: 'marquee', x0: h.x, y0: h.y, x1: h.x, y1: h.y, add, base: new Set(App.selected), moved: false };
         }
+    },
+
+    // What a drag of clip l, or of one of its edges, takes along: the selected
+    // clips when it is one of them, in the order a stagger runs -- by the end
+    // dragged, then upwards.
+    dragItems(l, kind) {
+        const sel = App.selected.has(l.key) ? App.selectedLayers() : [l];
+        const items = [...new Map(sel.map((x) => [x.uid, x])).values()];
+        const by = kind === 'length' ? (x) => x.end : (x) => x.start;
+        return items.sort((a, b) => by(a) - by(b) || a.start - b.start || a.track - b.track);
+    },
+
+    // Where a drag puts clip l: [start, end]. With Alt, staggered: the clip
+    // under the pointer goes with it, the first stays (the last, when the
+    // first is the one dragged), and each between goes its share.
+    dragged(d, l) {
+        const n = d.items.length, i = d.items.findIndex((x) => x.uid === l.uid);
+        if (i < 0) return [l.start, l.end];
+        let df = d.df;
+        if (d.alt && n > 1) {
+            const at = d.items.findIndex((x) => x.uid === d.uid), still = at > 0 ? 0 : n - 1;
+            df = Math.round(df * Math.abs(i - still) / Math.abs(at - still));
+        }
+        if (d.kind === 'length') return [l.start, Math.max(l.start + 1, l.end + df)];
+        if (d.kind === 'start') return [Math.min(l.end - 1, l.start + df), l.end];
+        return [l.start + df, l.end + df];
     },
 
     move(e) {
@@ -400,12 +428,14 @@ const Timebar = {
         }
         const h = this.at(e);
         d.df = Math.round(d.g.f(h.x) - d.g.f(d.x0));
+        d.alt = e.altKey;
         this.draw();
     },
 
-    async up() {
+    async up(e) {
         const d = this.drag;
         this.drag = null;
+        if (d && d.items && e) d.alt = e.altKey;
         if (d && d.kind === 'pan') this.canvas.style.cursor = 'default';
         if (!d || d.kind === 'scrub' || d.kind === 'pan') { this.draw(); return; }
         if (d.kind === 'marquee') {
@@ -420,19 +450,28 @@ const Timebar = {
             this.draw();
             return;
         }
-        const label = d.kind === 'length' ? 'Trim end' : d.kind === 'start' ? 'Trim start' : 'Move in time';
-        const uids = d.kind === 'move' ? [...d.uids] : [d.uid];
+        const label = (d.alt && d.items.length > 1 ? 'Stagger: ' : '') + (d.kind === 'length' ? 'Trim end' : d.kind === 'start' ? 'Trim start' : 'Move in time');
+        const uids = d.items.map((l) => l.uid);
+        const spans = new Map(d.items.map((l) => [l.uid, this.dragged(d, l)]));
+        // All or nothing: not on each other, nor on a loaded title that stays.
+        // (A layout's layers have a track each.)
+        const clash = d.items.find((l) => !l.fusion && App.layers.some((o) => {
+            if (o.uid === l.uid || o.fusion || o.track !== l.track) return false;
+            const [s, e2] = spans.get(l.uid), [os, oe] = spans.get(o.uid) || [o.start, o.end];
+            return s < oe && e2 > os;
+        }));
+        if (clash) { App.status('"' + App.label(clash) + '" would land on another title on V' + clash.track, true); this.draw(); return; }
         await App.clipEdit(label, uids, async () => {
             try {
-                if (d.kind === 'length') {
-                    await App.call('length', { uid: d.uid, length: d.layer.end - d.layer.start + d.df });
-                } else if (d.kind === 'start') {
-                    await App.call('trimStart', { uid: d.uid, start: d.layer.start + d.df });
-                } else {
-                    // Moving right: the rightmost first, so clips don't bump into
-                    // each other on the way.
-                    const items = uids.map((u) => App.layers.find((l) => l.uid === u)).sort((a, b) => (d.df > 0 ? b.start - a.start : a.start - b.start));
-                    for (const l of items) await App.call('move', { uid: l.uid, start: l.start + d.df });
+                // Going right: the rightmost first, so clips don't bump into
+                // each other on the way.
+                const items = [...d.items].sort((a, b) => (d.df > 0 ? b.start - a.start : a.start - b.start));
+                for (const l of items) {
+                    const [s, e2] = spans.get(l.uid);
+                    if (s === l.start && e2 === l.end) continue;
+                    if (d.kind === 'length') await App.call('length', { uid: l.uid, length: e2 - s });
+                    else if (d.kind === 'start') await App.call('trimStart', { uid: l.uid, start: s });
+                    else await App.call('move', { uid: l.uid, start: s });
                 }
             } catch (err) {
                 App.status(err.message, true);

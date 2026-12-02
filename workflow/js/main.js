@@ -67,7 +67,34 @@ async function carryEffect(from, layer) {
     }
 }
 
-async function addText() {
+// The title last selected: what a new one is styled like when none is (a
+// double-click on empty space deselects first). Kept as it was once it is gone,
+// and between sessions (its look and animation; not its text).
+let lastPicked = null, pickTimer = null;
+function initLastPicked() {
+    try { const v = JSON.parse(localStorage.getItem('ta.lastStyle') || 'null'); if (v) lastPicked = { key: null, values: v }; } catch { /* none kept */ }
+    const save = () => {
+        clearTimeout(pickTimer);
+        pickTimer = null;
+        const v = App.copyValues(App.layer(lastPicked.key) || lastPicked);
+        delete v.textString;
+        delete v.textStyles;
+        try { localStorage.setItem('ta.lastStyle', JSON.stringify(v)); } catch { /* this session */ }
+    };
+    const later = () => {
+        lastPicked = App.selectedLayers()[0] || lastPicked;
+        if (!lastPicked || !lastPicked.key) return;
+        clearTimeout(pickTimer);
+        pickTimer = setTimeout(save, 500);
+    };
+    App.on('selection', later);
+    App.on('values', later);
+    window.addEventListener('beforeunload', () => { if (pickTimer) save(); });
+}
+const styleSource = () => App.selectedLayers()[0] || (lastPicked && App.layer(lastPicked.key)) || lastPicked;
+
+// at: where on the frame (fractions, y down), from a double-click on the stage.
+async function addText(at) {
     const ref = App.selectedLayers()[0];
     // A title starts at Resolve's playhead (in Design, at the design's own). A
     // layout's new layer runs with the one selected, or starts at the frame shown.
@@ -76,20 +103,28 @@ async function addText() {
     const fps = App.info.fps;
     const start = layered && ref ? ref.start : layered || App.design ? App.frame || App.info.playhead : App.info.playhead;
     const length = ref ? ref.end - ref.start : Math.round(fps * 5);
-    const over = ref && ref.start < start + length && ref.end > start;
+    const style = styleSource(), here = style && App.layer(style.key) ? style : null;
+    const over = here && here.start < start + length && here.end > start;
     // The Edit page's Layout flavour: a layer in the selected layer's layout,
     // or a new layout clip (a Fusion Composition with a layout in it).
     const kind = App.page === 'edit' && !App.design ? $('newKind').value : 'title';
     let values = { textString: 'New Text' };
-    if (ref) {
-        values = App.copyValues(ref);
+    if (style) {
+        values = App.copyValues(style);
         values.textString = 'New Text';
         values.textStyles = '';
-        // Under the selected one when both show at once.
-        const c = ref.values.textCenter || [0.5, 0.5];
+        // Under that one when both show at once.
+        const c = style.values.textCenter || [0.5, 0.5];
         if (over) values.textCenter = [c[0], Math.max(0.08, c[1] - 0.15)];
+        // One no longer here: its style, but not its place, nor a font gone since.
+        if (!here) {
+            delete values.textCenter;
+            const fonts = Inspector.desc('textFont').options || [];
+            if (fonts.length && !fonts.includes(values.fontFamily)) { delete values.fontFamily; delete values.fontStyle; }
+        }
     }
-    const fromTrack = over ? Math.max(...App.selectedLayers().map((l) => l.track)) + 1 : 2;
+    if (at) values.textCenter = [at.x, 1 - at.y];
+    const fromTrack = over ? Math.max(here.track, ...App.selectedLayers().map((l) => l.track)) + 1 : 2;
     if (kind === 'layout' && !(ref && ref.fusion)) {
         App.status('Making a layout clip (Resolve shows the Fusion page for a moment)…');
         try {
@@ -107,7 +142,7 @@ async function addText() {
     try {
         const into = ref && ref.fusion ? { clip: ref.clip, group: ref.group } : {};
         const layer = await App.call('add', Object.assign({ start, length, fromTrack, values }, into));
-        await carryEffect(ref, layer);
+        await carryEffect(here, layer);
         App.layers.push(layer);
         App.selected = new Set([layer.key]);
         if (App.frame < layer.start || App.frame >= layer.end) App.frame = layer.start;
@@ -477,6 +512,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     Side.init();
     App.on('layers', renderLayers);
     App.on('selection', renderLayers);
+    initLastPicked();
     App.on('values', () => { for (const li of $('layerList').children) { const l = App.layer(li.dataset.key); if (l) li.querySelector('.t').textContent = App.label(l); } });
     App.on('frame', renderTransport);
 
@@ -513,7 +549,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     });
     $('showRef').onchange = showRef;
     $('refOpacity').oninput = showRef;
-    $('addText').onclick = addText;
+    $('addText').onclick = () => addText();
     $('dupe').onclick = duplicate;
     $('trackUp').onclick = () => changeTrack(1);
     $('trackDown').onclick = () => changeTrack(-1);
@@ -596,7 +632,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         else if (e.altKey && !cmd && e.key === 'ArrowUp') act(e, () => changeTrack(1));
         else if (e.altKey && !cmd && e.key === 'ArrowDown') act(e, () => changeTrack(-1));
         else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.altKey) act(e, del);
-        else if ((e.key === 't' || e.key === 'T') && plain) act(e, addText);
+        else if ((e.key === 't' || e.key === 'T') && plain) act(e, () => addText());
         else if (e.key === 'ArrowLeft') { e.preventDefault(); Stage.nudge(-step, 0); }
         else if (e.key === 'ArrowRight') { e.preventDefault(); Stage.nudge(step, 0); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); Stage.nudge(0, -step); }

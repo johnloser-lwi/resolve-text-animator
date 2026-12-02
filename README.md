@@ -559,7 +559,8 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   snapping -- see Snapping below); arrow keys
   nudge a pixel, Shift ten. Double-click a text (or press Enter with one
   selected) to edit it right there: Enter keeps it, Shift+Enter is a new
-  line, Esc drops it. Drag a corner handle to scale the selection, text
+  line, Esc drops it; the bar over it picks its font and weight. Double-click
+  empty space for a new text there (in time, where + Text puts one). Drag a corner handle to scale the selection, text
   size and spacing together, from the opposite corner (Alt: from the centre);
   its edges snap to the other layers' borders and centres, the frame's centre
   and the safe areas, and to 100% (Cmd scales freely). The align buttons
@@ -699,7 +700,11 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   clip to move it in time, its right edge to change its length, its left edge
   to change where it starts with its end staying put (the clip is moved and
   its length set to match; the entrance and any keyframes, timed from the
-  start, move with it), the ruler to scrub. From Resolve 21.2.1 a title can be
+  start, move with it), the ruler to scrub. With several clips selected, dragging
+  one, or one of its edges, does the same to all of them; hold Alt (Option) to
+  stagger them instead: the clip under the pointer goes with it, the first stays
+  (the last, if the first is the one dragged) and those between are spread out
+  evenly. From Resolve 21.2.1 a title can be
   made any length. Before that, Resolve gives every title a nominal source as long as its Standard
   Generator Duration when it was inserted (5 s by default), and its
   scripting can only trim a title within that. So the panel inserts its
@@ -723,8 +728,8 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   Stack) and **Layout** (Save Layout…, Place Layout…). A command that needs a
   selection is greyed out without one.
 - **+ Text** adds a title at Resolve's playhead (in Design, at the design's
-  own) on the lowest free track, styled like the selected layer; **Duplicate** copies the selection onto free
-  tracks; **Track ↑ / ↓** move it a track up or down: onto a Text Animator
+  own) on the lowest free track, styled like the selected layer, or the one last
+  selected (kept between sessions); **Duplicate** copies the selection onto free tracks; **Track ↑ / ↓** move it a track up or down: onto a Text Animator
   title there it trades places with it (the order of a stack of titles);
   past any other clip in the way to the next free track (a new track above
   the top). Undo puts a trade back too. Titles are inserted past the end of the

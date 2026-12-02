@@ -357,6 +357,20 @@ const Inspector = {
         };
     },
 
+    // The styles of a layer's font, or null while they cannot be known.
+    async stylesOf(l) {
+        const family = l.values.fontFamily || '';
+        let list = this.styleCache.get(family);
+        if (list) return list;
+        if (App.fontPending) return null;
+        try { list = await App.call('options', { key: l.key, input: 'textStyle' }); } catch { list = []; }
+        // Only trust the answer if the node still has that family.
+        const cur = App.layer(l.key);
+        if (App.fontPending || !cur || (cur.values.fontFamily || '') !== family) return null;
+        this.styleCache.set(family, list);
+        return list;
+    },
+
     font(parent, p) {
         const row = this.row(parent, p);
         const w = document.createElement('div');
@@ -369,15 +383,10 @@ const Inspector = {
         fam.addEventListener('change', () => App.edit({ fontFamily: fam.value, fontStyle: sty.value || undefined }, { label: 'Font' }));
         sty.addEventListener('change', () => App.edit({ fontFamily: this.first().fontFamily, fontStyle: sty.value }, { label: 'Font style' }));
         const fillStyles = async (family) => {
-            let list = this.styleCache.get(family);
-            if (!list) {
-                const s = this.sel();
-                if (!s.length || App.fontPending) return;
-                try { list = await App.call('options', { key: s[0].key, input: 'textStyle' }); } catch { list = []; }
-                // Only trust the answer if the node still has that family.
-                if (App.fontPending || this.first().fontFamily !== family) return;
-                this.styleCache.set(family, list);
-            }
+            const s = this.sel();
+            if (!s.length) return;
+            const list = await this.stylesOf(s[0]);
+            if (!list || this.first().fontFamily !== family) return;
             const cur = this.first().fontStyle;
             sty.innerHTML = '';
             for (const x of list) sty.add(new Option(x, x));

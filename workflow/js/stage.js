@@ -1,7 +1,7 @@
 // The stage: Resolve's own render of the frame -- or, in Design mode and with Fast
 // preview, the preview engine's (engine.js) -- with the layers' boxes over it
 // to select, drag, snap and align.
-/* global App, $, Sound, Inspector, Overlays, TA_ENGINE, Counter */
+/* global App, $, Sound, Inspector, Overlays, TA_ENGINE, Counter, addText */
 const Stage = {
     cache: new Map(),       // `${gen}:${frame}:${size}` -> data URL
     inflight: false,
@@ -27,7 +27,7 @@ const Stage = {
         $('boxes').addEventListener('change', () => this.draw());
         document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => this.align(b.dataset.align)));
         App.on('frame', () => this.request());
-        App.on('values', () => { this.draw(); if (this.fast()) this.drawSoon(); });
+        App.on('values', () => { this.draw(); if (this.fast()) this.drawSoon(); if (this.editor) this.editor.bar.update(); });
         App.on('selection', () => this.draw());
         TA_ENGINE.onFiles = () => { this.settled.clear(); if (this.fast()) this.drawSoon(); };
         App.on('layers', () => { this.layout(); this.request(); });
@@ -392,16 +392,20 @@ const Stage = {
     },
 
     dbl(e) {
-        const l = App.layers.length ? this.hit(this.toFrac(e)) : null;
+        const p = this.toFrac(e);
+        const l = App.layers.length ? this.hit(p) : null;
         if (l) { this.editText(l); return; }
         const px = this.toPx(e);
         const g = Overlays.hitGuide(px.x, px.y, this.rect);
-        if (g) Overlays.editGuide(g);
+        if (g) { Overlays.editGuide(g); return; }
+        // Empty space: a new text there.
+        if (App.info && App.page !== 'other' && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) addText(p);
     },
 
     // Editing a layer's text where it is: a box over the title, its text
     // selected. Enter keeps it (Shift+Enter is a new line), Esc drops it,
-    // clicking away keeps it. One undo step.
+    // clicking away keeps it. One undo step. Over it, a bar with the title's
+    // font and weight.
     editText(l) {
         if (this.editor) this.editor.done(true);
         if (this.playing) this.playing = false;
@@ -409,6 +413,7 @@ const Stage = {
         const b = this.box(l), r = this.rect;
         const ta = document.createElement('textarea');
         ta.className = 'inlineEdit';
+        ta.rows = 1;
         ta.value = String(l.values.textString || '');
         ta.spellcheck = false;
         const px = Math.max(12, Math.min(40, (l.values.textSize || 0.1) * r.h * 0.8));
@@ -419,18 +424,30 @@ const Stage = {
             top: Math.max(4, cy - (lines * px * 1.3 + 12) / 2) + 'px',
             width: w + 'px', height: (lines * px * 1.3 + 12) + 'px',
             fontSize: px + 'px',
-            fontFamily: '"' + (l.values.fontFamily || 'Helvetica Neue') + '", -apple-system, sans-serif',
-            fontWeight: /bold|black|heavy/i.test(l.values.fontStyle || '') ? '700' : '400',
             textAlign: ['left', 'center', 'right'][l.values.textJustify ?? 1] || 'center',
         });
-        const grow = () => { ta.style.height = 'auto'; ta.style.height = (ta.scrollHeight + 2) + 'px'; };
+        const bar = this.fontBar(l, (v) => Object.assign(ta.style, {
+            fontFamily: '"' + (v.fontFamily || 'Helvetica Neue') + '", -apple-system, sans-serif',
+            fontWeight: /bold|black|heavy/i.test(v.fontStyle || '') ? '700' : /light|thin/i.test(v.fontStyle || '') ? '300' : '400',
+            fontStyle: /italic|oblique/i.test(v.fontStyle || '') ? 'italic' : 'normal',
+        }));
+        const grow = () => {
+            ta.style.height = 'auto';
+            ta.style.height = (ta.scrollHeight + 2) + 'px';
+            // Above the text, or below it at the top of the stage.
+            const above = ta.offsetTop - bar.el.offsetHeight - 6;
+            bar.el.style.top = (above >= 4 ? above : ta.offsetTop + ta.offsetHeight + 6) + 'px';
+            bar.el.style.left = Math.max(4, Math.min(this.wrap.clientWidth - bar.el.offsetWidth - 4, ta.offsetLeft)) + 'px';
+        };
         let closed = false;
         const done = (keep) => {
             if (closed) return;
             closed = true;
             this.editor = null;
+            window.removeEventListener('pointerdown', away, true);
             const v = ta.value;
             ta.remove();
+            bar.el.remove();
             if (keep && v !== String(l.values.textString || '')) App.edit({ textString: v }, { keys: [l.key], label: 'Edit text' });
         };
         ta.addEventListener('keydown', (e) => {
@@ -439,12 +456,50 @@ const Stage = {
             else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); }
         });
         ta.addEventListener('input', grow);
-        ta.addEventListener('blur', () => done(true));
-        this.wrap.appendChild(ta);
+        // Leaving both the text and its bar, or a press anywhere else, keeps it.
+        // (A menu of the bar's that is open may take the window's focus: not leaving.)
+        const inside = (n) => n && (n === ta || bar.el.contains(n));
+        const away = (e) => { if (!inside(e.target)) done(true); };
+        window.addEventListener('pointerdown', away, true);
+        ta.addEventListener('blur', (e) => { if (!inside(e.relatedTarget)) done(true); });
+        bar.el.addEventListener('focusout', (e) => { if (!inside(e.relatedTarget) && document.hasFocus()) done(true); });
+        bar.el.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape') { e.preventDefault(); ta.focus(); }
+        });
+        bar.el.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'SELECT') e.preventDefault(); });
+        this.wrap.append(ta, bar.el);
         grow();
         ta.focus();
         ta.select();
-        this.editor = { el: ta, done, key: l.key };
+        this.editor = { el: ta, done, key: l.key, bar };
+    },
+
+    // The bar over a text being edited: its font and its weight (the font's
+    // styles), written as they are picked. look(values): shows them in the box.
+    fontBar(l, look) {
+        const el = document.createElement('div');
+        el.className = 'fontBar';
+        const fam = Object.assign(document.createElement('select'), { title: 'Font' });
+        const sty = Object.assign(document.createElement('select'), { title: 'Weight and style' });
+        const now = () => (App.layer(l.key) || l).values;
+        for (const f of Inspector.desc('textFont').options || []) fam.add(new Option(f, f));
+        el.append(fam, sty);
+        fam.onchange = () => App.edit({ fontFamily: fam.value, fontStyle: sty.value || undefined }, { keys: [l.key], label: 'Font' });
+        sty.onchange = () => App.edit({ fontFamily: now().fontFamily, fontStyle: sty.value }, { keys: [l.key], label: 'Font style' });
+        const update = async () => {
+            const v = now();
+            look(v);
+            if (v.fontFamily && ![...fam.options].some((o) => o.value === v.fontFamily)) fam.add(new Option(v.fontFamily, v.fontFamily));
+            fam.value = v.fontFamily || '';
+            const list = await Inspector.stylesOf(App.layer(l.key) || l);
+            if (!list) return;
+            sty.innerHTML = '';
+            for (const x of list) sty.add(new Option(x, x));
+            sty.value = now().fontStyle || '';
+        };
+        update();
+        return { el, update };
     },
 
     // Writes the dragged centres: one undo step for the whole drag, one write
