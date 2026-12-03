@@ -33,6 +33,8 @@
 #include "image_view.h"
 #include "segmentation.h"
 
+#include "pixel_store.h"
+
 namespace rta {
 
 // ------------------------------------------------------------------ fonts
@@ -251,10 +253,10 @@ struct TextRaster {
   int width = 0, height = 0;
   // Premultiplied RGBA, top-down, stride width * 4: fill, outline and shadow,
   // every pixel owned by one character.
-  std::vector<float> glyphs;
+  PixelStore glyphs;
   // The background: premultiplied RGBA, same layout, never animated. Empty when
   // there is none.
-  std::vector<float> under;
+  PixelStore under;
   // Per pixel: the visible character it belongs to, plus one; 0 for none.
   std::vector<int32_t> labels;
   std::vector<LaidChar> chars;

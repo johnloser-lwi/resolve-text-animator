@@ -1,6 +1,6 @@
 // Wiring: the toolbar, the layer list, the transport, the keyboard, and
 // following Resolve's timeline selection.
-/* global Design, TA_ENGINE, App, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, Split, $ */
+/* global Design, TA_ENGINE, App, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, Split, Picker, Fx, $ */
 
 function renderLayers() {
     const ul = $('layerList');
@@ -135,6 +135,8 @@ async function addText(at) {
             if (layers.length && (App.frame < layers[0].start || App.frame >= layers[0].end)) App.frame = layers[0].start;
             App.status('Added a layout clip on V' + (layers[0] ? layers[0].clipTrack : '?'));
             App.emit('layers'); App.emit('selection'); App.emit('frame');
+            // Straight on to the Fusion page, where layouts are edited.
+            if (layers.length) await openInFusion(layers[0]);
         } catch (e) { App.status(e.message, true); }
         return;
     }
@@ -152,6 +154,48 @@ async function addText(at) {
         App.emit('layers'); App.emit('selection'); App.emit('frame');
         // Straight into typing its text, on the stage.
         Stage.editText(layer);
+    } catch (e) { App.status(e.message, true); }
+}
+
+// Open in Fusion: the selected layout's clip on the Fusion page, where
+// layouts are edited best; the panel follows Resolve there and loads that
+// layout. (A clip with another clip above it cannot be shown there by a
+// script: the Fusion page shows the top one, so the user picks it there.)
+function layoutPicked() {
+    return App.page === 'edit' && !App.design ? App.selectedLayers().find((l) => l.fusion) || null : null;
+}
+function openFusionNeeds() {
+    const b = $('openFusion');
+    if (!b) return;
+    const l = layoutPicked();
+    b.disabled = !l;
+    b.classList.toggle('primary', !!l);
+}
+async function openInFusion(l) {
+    if (!l) return;
+    const clip = String(l.uid).split('#')[0];
+    try {
+        const r = await App.call('openFusion', { clip });
+        await App.setPage('fusion');
+        if (l.group) await App.loadFusion([l.group]);
+        // The page poll then sees this clip as already followed.
+        lastClip = App.layout && App.layout.clip ? App.layout.clip.uid : null;
+        lastSel = '';
+        App.status(r.shown ? 'On the Fusion page with ' + (l.group || 'the layout') + ': the panel follows it here'
+            : 'Resolve is on the Fusion page, but another clip sits above the layout there: pick the layout\'s clip in the Fusion page\'s clip strip', !r.shown);
+    } catch (e) { App.status(e.message, true); }
+}
+
+// Back to Edit: Resolve's Edit page, with the layout's clip loaded there.
+async function backToEdit() {
+    const clip = App.layout && App.layout.clip ? App.layout.clip.uid : null;
+    try {
+        await App.call('openEdit');
+        await App.setPage('edit');
+        if (clip) await App.load('uids', [clip]);
+        lastClip = null;
+        lastSel = '';
+        App.status('Back on the Edit page');
     } catch (e) { App.status(e.message, true); }
 }
 
@@ -282,7 +326,7 @@ let lastSel = '';
 // follows both (App.setPage, App.loadFusion).
 let lastClip = null, lastLayouts = '';
 async function pollPage() {
-    if (App.busy || Stage.drag || Stage.playing || Timebar.drag || !$('modal').classList.contains('hidden') || Layouts.open) return;
+    if (App.busy || Stage.drag || Stage.playing || Timebar.drag || !$('modal').classList.contains('hidden') || Picker.open || App.lockDepth) return;
     let p;
     try { p = await App.call('page'); } catch { return; }
     const mode = p === 'edit' ? 'edit' : p === 'fusion' ? 'fusion' : 'other';
@@ -328,7 +372,7 @@ async function pollSelection() {
     }
     // Resolve's playhead is followed either way, for the timing bar.
     if (!$('follow').checked && !App.busy && !Stage.playing && !Stage.drag) { try { await App.refreshResolveFrame(); } catch { /* later */ } return; }
-    if (!$('follow').checked || App.busy || Stage.drag || Stage.playing || Timebar.drag || !$('modal').classList.contains('hidden') || Layouts.open) return;
+    if (!$('follow').checked || App.busy || Stage.drag || Stage.playing || Timebar.drag || !$('modal').classList.contains('hidden') || Picker.open || App.lockDepth) return;
     try {
         await App.refreshResolveFrame();
         const ids = (await App.call('selectionIds')).join(',');
@@ -509,6 +553,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     Inspector.init();
     Quick.init();
     Fx.init();
+    if (window.taEvents) window.taEvents.onPage((on) => App.lockPage(on));
     Side.init();
     App.on('layers', renderLayers);
     App.on('selection', renderLayers);
@@ -537,9 +582,11 @@ window.addEventListener('DOMContentLoaded', async () => {
         const over = App.showFootage && App.hasFootage(App.frame) && !Stage.fast();
         img.style.visibility = want && !over ? 'visible' : 'hidden';
         $('refInfo').textContent = r ? App.tc(r.frame) + (want && over ? ' (hidden over footage)' : '') : '';
+        $('refCluster').classList.toggle('noref', !(r && r.data));
         Stage.layout();
     };
     App.on('reference', showRef);
+    App.on('page', showRef);
     App.on('frame', () => {
         const img = $('refImg');
         if (!img.getAttribute('src')) return;
@@ -555,11 +602,16 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('trackDown').onclick = () => changeTrack(-1);
     $('stack').onclick = () => stack();
     $('upgradeSubs').onclick = () => upgradeSubtitles();
-    for (const b of document.querySelectorAll('[data-split]')) b.onclick = () => Split.run(b.dataset.split);
+    for (const b of document.querySelectorAll('[data-split]')) b.onclick = () => App.work('Splitting', () => Split.run(b.dataset.split));
     $('fusionCreate').onclick = async () => {
         App.status('Creating a Text Animator Layout…');
         try { const r = await App.call('fusionCreate'); await App.loadFusion(r.groups); } catch (e) { App.status(e.message, true); }
     };
+    $('openFusion').onclick = () => openInFusion(layoutPicked());
+    $('backEdit').onclick = () => backToEdit();
+    App.on('selection', openFusionNeeds);
+    App.on('layers', openFusionNeeds);
+    App.on('page', openFusionNeeds);
     $('fusionReload').onclick = () => App.loadFusion(App.layout && App.layout.groups && App.layout.groups.length ? App.layout.groups : undefined);
     App.on('page', () => {
         const f = App.page === 'fusion';
@@ -625,7 +677,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('keyup', (e) => { if (e.key === 'c' || e.key === 'C') Timebar.skim(false); });
     window.addEventListener('blur', () => Timebar.skim(false));
     window.addEventListener('keydown', (e) => {
-        if (typing(e) || !$('modal').classList.contains('hidden') || Layouts.open) return;
+        if (typing(e) || !$('modal').classList.contains('hidden') || Picker.open || App.lockDepth) return;
         const step = e.shiftKey ? 10 : 1;
         const cmd = e.metaKey || e.ctrlKey, plain = !cmd && !e.altKey;
         if (e.key === ' ') { e.preventDefault(); Stage.togglePlay(); }
@@ -641,6 +693,10 @@ window.addEventListener('DOMContentLoaded', async () => {
         else if (e.key === '.') App.setFrame(App.frame + step);
         else if (cmd && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); App.select(e.shiftKey ? [] : App.layers.map((l) => l.key)); }
         else if (cmd && (e.key === 'd' || e.key === 'D')) act(e, duplicate);
+        // ⌘1 / ⌘2 / ⌘3: Quick Apply, Effects, Inspector.
+        else if (cmd && !e.shiftKey && !e.altKey && ['1', '2', '3'].includes(e.key)) { if (Side.key(+e.key)) e.preventDefault(); }
+        // ⌘F: the template browser on the Effects page, else the layouts.
+        else if (cmd && !e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); if (!$('fxPage').classList.contains('hidden')) Fx.browse(); else Layouts.pick(); }
         else if (cmd && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) App.redo(); else App.undo(); }
         else if ((e.key === 'z' || e.key === 'Z') && plain) Timebar.fit();
         else if ((e.key === 'c' || e.key === 'C') && plain) { if (!e.repeat) Timebar.skim(true); }

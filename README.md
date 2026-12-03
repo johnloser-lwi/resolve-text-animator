@@ -595,11 +595,15 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   Alt turns it off for one drag. Vertical (9:16) timelines work throughout:
   the stage, the boxes, the renders and the previews follow the timeline's
   shape.
-- **Quick Effects** (the right-hand column's other half; the switch at its
-  top flips between it and the Inspector) does the common things in a click,
-  for every selected layer, as one undo step each:
+- **Quick Apply** (the first page of the right-hand column; the switch at its
+  top flips between Quick Apply, Effects and the Inspector, or press ⌘1, ⌘2
+  and ⌘3) does the common things in a click, for every selected layer, as one
+  undo step each. Click a section's heading to hide or show it (remembered);
+  Alt-click shows that section alone.
   - *Arrange*: align left, centre, right, top, middle, bottom, and distribute
     across or up and down, to the selection, to the frame, or as a group.
+  - *Text*: Justify (lines lined up left, centred or right) and Anchor (which
+    point of the text sits on its position; the text stays where it is).
   - *Looks*: eight ready entrances (Fade Up, Word Rise, Char Pop, Drop In,
     Slide In, Blur In, Spring Up, Typewriter), each with the exit reversing
     it; hover a tile to see it move. A look replaces the whole animation --
@@ -856,7 +860,7 @@ only there, and each page keeps its own Undo.
   A layer may start or end past its clip, as Fusion allows (the rest shows once
   the clip is extended): the timing bar lights only the clip's span on each
   layout row, so text running past it shows over the shading.
-- Styling, Quick Effects, the Inspector, the stage, Counter, Split, Stack,
+- Styling, Quick Apply, the Inspector, the stage, Counter, Split, Stack,
   Duplicate, Delete and Apply to Selected all work on layers as on titles.
   A layer's box comes from the plugin: the panel changes the hidden
   *layoutMeasure*, the plugin lays the text out and answers in *layoutBox*.
@@ -899,7 +903,18 @@ load together. Beside **+ Text** a choice says what it makes on the Edit
 page: a *Title*, or a *Layout* (a layer in the selected layer's layout; with
 none selected, a new Fusion Composition clip on a free track, without
 rippling, holding a layout whose first layer spans the clip). The choice is
-remembered.
+remembered. **Open in Fusion** (beside it, lit when a layout layer is
+selected) takes Resolve to the Fusion page with that layout's clip showing,
+and the panel follows; a new layout clip goes there by itself. On the Fusion
+page, **← Back to Edit** returns to the Edit page with the layout's clip
+loaded. Layouts are
+edited best there. A clip with another clip above it at the playhead cannot
+be shown by a script (the Fusion page shows the top one): the panel says
+so, and the clip is picked in the Fusion page's own clip strip.
+
+While the panel works on Resolve (an effect going on, a hop to the Fusion
+page, a split, a layout being placed) the whole window locks and says what
+it is doing; Unlock anyway shows after 45 s, in case it is stuck.
 
 How it talks to Resolve, for whoever changes it: the Workflow Integration
 bridge hands back Fusion comps whose tools have no methods, so every read and

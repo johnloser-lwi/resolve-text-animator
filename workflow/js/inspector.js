@@ -7,8 +7,10 @@
 // undo step from press to release, one write in flight, the latest value wins.
 class LiveWriter {
     constructor(label) { this.label = label; this.reset(); }
-    reset() { this.begun = false; this.inflight = false; this.pending = null; this.final = false; }
+    reset() { this.begun = false; this.inflight = false; this.pending = null; this.final = false; this.last = null; this.asked = false; }
     send(values, final) {
+        this.last = values;
+        if (final) this.asked = true;
         if (this.inflight) { this.pending = values; if (final) this.final = true; return; }
         const undo = !this.begun ? (final ? 'both' : 'begin') : (final ? 'end' : 'none');
         this.begun = true;
@@ -19,7 +21,13 @@ class LiveWriter {
             if (this.pending) { const v = this.pending, f = this.final; this.pending = null; this.final = false; this.send(v, f); }
         });
     }
+    // The control let go with no final write (a slider let go where it
+    // started sends no change event): finish the drag with the last values,
+    // so its undo step in Resolve closes.
+    release() { if ((this.begun || this.inflight) && !this.asked && this.last) this.send(this.last, true); }
 }
+// After the pointer lets go: a change event, if one is coming, has come by then.
+const releaseSoon = (w) => setTimeout(() => w.release(), 40);
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const toHex = (r, g, b) => '#' + [r, g, b].map((x) => Math.round(Math.max(0, Math.min(1, x || 0)) * 255).toString(16).padStart(2, '0')).join('');
@@ -174,7 +182,7 @@ const Inspector = {
         const clamp = (v) => Math.max(d.minAllowed ?? -Infinity, Math.min(d.maxAllowed ?? Infinity, v));
         let dragging = false;
         range.addEventListener('pointerdown', () => { dragging = true; });
-        range.addEventListener('lostpointercapture', () => { dragging = false; });
+        range.addEventListener('lostpointercapture', () => { dragging = false; releaseSoon(live); });
         range.addEventListener('input', () => { num.value = fmt(+range.value); live.send({ [p.name]: clamp(+range.value) }, false); });
         range.addEventListener('change', () => { dragging = false; live.send({ [p.name]: clamp(+range.value) }, true); });
         num.addEventListener('change', () => { const v = parseFloat(num.value); if (Number.isFinite(v)) App.edit({ [p.name]: clamp(v) }, { label: row.firstChild.textContent }); });
@@ -240,7 +248,7 @@ const Inspector = {
         let sliding = false;
         const showAlpha = (a) => { alpha.value = a; alpha.title = 'Opacity ' + Math.round(a * 100) + '%'; };
         alpha.addEventListener('pointerdown', () => { sliding = true; });
-        alpha.addEventListener('lostpointercapture', () => { sliding = false; });
+        alpha.addEventListener('lostpointercapture', () => { sliding = false; releaseSoon(liveA); });
         alpha.addEventListener('input', () => { showAlpha(+alpha.value); liveA.send({ [p.name + 'Alpha']: +alpha.value }, false); });
         alpha.addEventListener('change', () => { sliding = false; liveA.send({ [p.name + 'Alpha']: +alpha.value }, true); });
         const vals = (hex) => { const [r, g, b] = fromHex(hex); return { [p.name + 'Red']: r, [p.name + 'Green']: g, [p.name + 'Blue']: b }; };
@@ -255,6 +263,7 @@ const Inspector = {
         let picking = false;
         pick.addEventListener('input', () => { picking = true; hex.value = pick.value.toUpperCase(); live.send(vals(pick.value), false); });
         pick.addEventListener('change', () => { picking = false; live.send(vals(pick.value), true); });
+        pick.addEventListener('blur', () => { picking = false; releaseSoon(live); });
         return {
             row,
             busy: () => picking || sliding || document.activeElement === hex,

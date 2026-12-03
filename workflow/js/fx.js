@@ -13,13 +13,14 @@
 //               common ones (Blend, channels, masks...) under More. They
 //               edit every selected title with that node, and Undo takes a
 //               whole drag back.
-//   Templates   click to put one on the selected titles (replacing their
-//               stack); Save as Template keeps the current stack; hover for
-//               the preview; x deletes (Undo on the spot).
+//   Templates   Browse Templates opens them in the browser layouts use
+//               (js/picker.js): search, hover for the preview, Apply puts one
+//               on the selected titles (replacing their stack), x deletes
+//               (Undo on the spot). Save as Template keeps the current stack.
 //
 // Structure changes go through the title's comp file (main.js chainEdit),
 // never by restructuring a live comp; controls are plain reads and writes.
-/* global App, $ */
+/* global App, Picker, $ */
 const COMMON = new Set(['Blend', 'ProcessWhenBlendIs00', 'ProcessRed', 'ProcessGreen', 'ProcessBlue', 'ProcessAlpha',
     'ApplyMaskInverted', 'MultiplyByMask', 'FitMask', 'MaskChannel', 'MaskLow', 'MaskHigh', 'MaskClipBlack', 'MaskClipWhite',
     'UseObject', 'UseMaterial', 'CorrectEdges', 'ObjectID', 'MaterialID', 'MotionBlur', 'Quality', 'ShutterAngle', 'CenterBias',
@@ -51,8 +52,8 @@ const Fx = {
             <div class="fxsec">
               <div class="fxsechead"><span class="qhead">Templates</span>
                 <button id="fxRemove" title="Take the whole effect out of the selected titles">Remove Effect</button></div>
-              <div class="fxbig"><img id="fxBigImg" alt=""><div id="fxBigNote" class="dim">Hover a template to see it</div></div>
-              <div id="fxCards" class="fxcards"></div>
+              <button id="fxBrowse" class="fxbrowse" title="Browse, search and apply the saved templates (⌘F on this page)">
+                <span class="fxbrowsethumb"></span><span class="fxbrowsetxt"><span class="fxbrowsename">Browse Templates…</span><span class="fxbrowsemeta dim"></span></span></button>
             </div>`;
         try { this.scope = localStorage.getItem('ta.fxScope') || 'layers'; } catch { this.scope = 'layers'; }
         for (const b of this.box.querySelectorAll('.fxscope button')) {
@@ -64,6 +65,7 @@ const Fx = {
             };
         }
         $('fxRemove').onclick = () => this.apply(null);
+        $('fxBrowse').onclick = () => this.browse();
         $('fxAdd').onclick = () => this.pickNode();
         $('fxKeep').onclick = () => this.keep();
         let t = null;
@@ -201,8 +203,10 @@ const Fx = {
     // press to release (begin / none / end), one write in flight, the latest
     // value wins; the panel's Undo gets the values from before.
     writer(n, ids, label) {
-        const w = { pending: null, inflight: false, begun: false, final: false };
+        const w = { pending: null, inflight: false, begun: false, final: false, last: null, asked: false };
         const send = async (values, final) => {
+            w.last = values;
+            if (final) w.asked = true;
             if (w.inflight) { w.pending = values; if (final) w.final = true; return; }
             const keys = this.keys();
             w.inflight = true;
@@ -220,10 +224,19 @@ const Fx = {
                 for (const k of Object.keys(w.before || {})) after[k] = values;
                 App.recordNode({ node: n.name, label: n.label + ': ' + label, before: w.before || {}, after });
                 w.begun = false;
+                w.asked = false;
+                w.last = null;
                 return;
             }
             if (w.pending) { const v = w.pending, f = w.final; w.pending = null; w.final = false; send(v, f); }
         };
+        // The control let go with no final write (a slider let go where it
+        // started sends no change event): finish the drag with the last
+        // values, so its undo step in Resolve closes. Called a moment after
+        // the pointer lets go, when a change event would have come.
+        send.release = () => setTimeout(() => {
+            if ((w.begun || w.inflight) && !w.asked && w.last) send(w.last, true);
+        }, 40);
         return send;
     },
 
@@ -278,6 +291,7 @@ const Fx = {
             const num = Object.assign(document.createElement('input'), { type: 'number', step: 'any', value: fxFmt(c.value) });
             range.oninput = () => { num.value = fxFmt(+range.value); set(clamp(+range.value), false); };
             range.onchange = () => set(clamp(+range.value), true);
+            range.addEventListener('lostpointercapture', send.release);
             num.onchange = () => { const x = parseFloat(num.value); if (Number.isFinite(x)) set(clamp(x), true); };
             wrap.append(range, num);
             return this.row(c.name, wrap);
@@ -308,6 +322,7 @@ const Fx = {
         hex.value = pick.value.toUpperCase();
         pick.oninput = () => { hex.value = pick.value.toUpperCase(); send(vals(), false); };
         pick.onchange = () => send(vals(), true);
+        pick.addEventListener('blur', send.release);
         w.append(pick, hex);
         if (a) {
             // Opacity: a slider, its own undo step per drag.
@@ -315,6 +330,7 @@ const Fx = {
             al = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 1, step: 0.01, value: a.value ?? 1, className: 'alpha', title: 'Opacity ' + Math.round((a.value ?? 1) * 100) + '%' });
             al.oninput = () => { al.title = 'Opacity ' + Math.round(+al.value * 100) + '%'; sendA({ [a.id]: +al.value }, false); };
             al.onchange = () => sendA({ [a.id]: +al.value }, true);
+            al.addEventListener('lostpointercapture', sendA.release);
             w.append(Object.assign(document.createElement('span'), { className: 'dim', textContent: 'α' }), al);
         }
         return this.row((r && r.name || 'Color').replace(/\s*Red$/i, ''), w);
@@ -422,6 +438,7 @@ const Fx = {
             $('fxRemove').disabled = !s.length || !this.wholeLabel || this.busy;
             $('fxAdd').disabled = !s.length || this.busy;
             $('fxKeep').disabled = !s.length || this.busy;
+            this.browseButton(this.wholeLabel || null);
             return;
         }
         const names = [...new Set(s.map((l) => l.values.effect || ''))];
@@ -434,68 +451,62 @@ const Fx = {
         $('fxRemove').disabled = !s.length || (names.length === 1 && !names[0]) || this.busy;
         $('fxAdd').disabled = !s.length || this.busy;
         $('fxKeep').disabled = !s.length || this.busy;
-        for (const c of this.box.querySelectorAll('.fxcard[data-name]')) {
-            c.classList.toggle('on', names.length === 1 && names[0] === c.dataset.name);
-            c.classList.toggle('off', !s.length || this.busy);
-        }
+        this.browseButton(names.length === 1 ? names[0] : null);
         this.box.classList.toggle('fxbusy', this.busy);
     },
 
-    render() {
-        const box = $('fxCards');
-        box.innerHTML = '';
-        const add = document.createElement('div');
-        add.className = 'fxcard fxadd';
-        add.innerHTML = '<div class="plus">+</div><div>Paste Nodes</div>';
-        add.title = 'A template from nodes copied in Fusion (Cmd+C)';
-        add.onclick = () => this.create();
-        box.appendChild(add);
-        for (const fx of this.list) {
-            const c = document.createElement('div');
-            if (fx.gone) {
-                c.className = 'fxcard fxgone';
-                c.innerHTML = '<div class="dim"></div>';
-                c.firstChild.textContent = '"' + fx.name + '" deleted';
-                const undo = Object.assign(document.createElement('button'), { textContent: 'Undo' });
-                undo.onclick = async () => { try { await App.call('restoreEffect', { name: fx.name }); fx.gone = false; this.render(); } catch (e) { App.status(e.message, true); } };
-                c.appendChild(undo);
-                box.appendChild(c);
-                continue;
-            }
-            c.className = 'fxcard';
-            c.dataset.name = fx.name;
-            const thumb = document.createElement('div');
-            thumb.className = 'fxthumb';
-            if (fx.preview) thumb.style.backgroundImage = 'url(' + fx.preview + ')';
-            else thumb.textContent = fx.nodes.map((n) => n.type.split('.').pop()).join(' → ');
-            const nm = Object.assign(document.createElement('div'), { className: 'fxname', textContent: fx.name });
-            const meta = Object.assign(document.createElement('div'), { className: 'fxmeta dim', textContent: fx.nodes.length + ' node' + (fx.nodes.length > 1 ? 's' : '') });
-            const x = Object.assign(document.createElement('button'), { className: 'fxx', textContent: '×', title: 'Delete this template' });
-            x.onclick = async (e) => {
-                e.stopPropagation();
-                try { await App.call('deleteEffect', { name: fx.name }); fx.gone = true; this.render(); } catch (err) { App.status(err.message, true); }
-            };
-            const re = Object.assign(document.createElement('button'), { className: 'fxre', textContent: '↻', title: 'A new preview from the selected title (it must have this template)' });
-            re.onclick = async (e) => {
-                e.stopPropagation();
-                const l = this.targets().find((q) => q.values.effect === fx.name);
-                if (!l) { App.status('Select a title that has "' + fx.name + '" for its preview'); return; }
-                try { fx.preview = await App.call('effectPreview', { name: fx.name, uid: l.uid, frame: this.previewFrame(l) }); this.render(); } catch (err) { App.status(err.message, true); }
-            };
-            c.append(thumb, nm, meta, x, re);
-            c.title = fx.nodes.map((n) => n.name + ' (' + n.type + ')').join('\n');
-            c.onclick = () => this.apply(fx.name);
-            c.onmouseenter = () => this.big(fx);
-            c.onmouseleave = () => this.big(null);
-            box.appendChild(c);
-        }
-        this.update();
+    // The Templates button: how many there are, and the applied one's picture.
+    browseButton(applied) {
+        const btn = $('fxBrowse');
+        if (!btn) return;
+        const live = this.list.filter((t) => !t.gone);
+        const on = applied && live.find((t) => t.name === applied);
+        btn.querySelector('.fxbrowsemeta').textContent = live.length + ' template' + (live.length === 1 ? '' : 's') + (on ? ' · on: ' + on.name : '');
+        const th = btn.querySelector('.fxbrowsethumb');
+        th.style.backgroundImage = on && on.preview ? 'url(' + on.preview + ')' : '';
+        th.classList.toggle('empty', !(on && on.preview));
     },
 
-    big(fx) {
-        const img = $('fxBigImg'), note = $('fxBigNote');
-        if (fx && fx.preview) { img.src = fx.preview; note.textContent = ''; }
-        else { img.removeAttribute('src'); note.textContent = fx ? 'No preview yet: apply it once to make one' : 'Hover a template to see it'; }
+    render() { this.update(); if (Picker.open && Picker.o && Picker.o.kind === 'fx') { Picker.o.items = this.list; Picker.render(); Picker.preview(); } },
+
+    // The template browser (js/picker.js, the one layouts use): search,
+    // hover to see, Apply (Enter, double-click) puts one on the selected
+    // titles, replacing their stack.
+    browse() {
+        const n = () => this.targets().length;
+        const applied = () => { const s = this.targets(); const names = [...new Set(s.map((l) => l.values.effect || ''))]; return names.length === 1 ? names[0] : null; };
+        const chain = (fx) => fx.nodes.map((q) => q.type.split('.').pop()).join(' → ');
+        Picker.show({
+            kind: 'fx',
+            title: this.whole() ? 'Effect templates for the whole layout' : 'Effect templates' + (n() ? ' for ' + n() + ' selected title' + (n() > 1 ? 's' : '') : ''),
+            search: 'Search templates and their nodes',
+            items: this.list,
+            selected: applied(),
+            empty: 'No templates yet.<br>Build a stack and press <b>Save as Template…</b>, or <b>Paste Nodes…</b> copied in Fusion.',
+            thumb: (fx) => fx.preview || null,
+            noThumb: (fx) => chain(fx),
+            meta: (fx) => fx.nodes.length + ' node' + (fx.nodes.length > 1 ? 's' : '') + ' · ' + chain(fx),
+            match: (fx) => fx.nodes.map((q) => q.name + ' ' + q.type).join(' '),
+            badge: (fx) => (fx.name === applied() ? (n() > 1 ? 'on the selected titles' : 'on this title') : ''),
+            frames: (fx) => (fx.preview ? { frames: [fx.preview] } : null),
+            noPreview: () => 'No preview yet: apply it once to make one',
+            info: (fx) => fx.nodes.map((q) => q.name + ' (' + q.type + ')').join(' → '),
+            remove: (fx) => App.call('deleteEffect', { name: fx.name }),
+            restore: (fx) => App.call('restoreEffect', { name: fx.name }),
+            buttons: [
+                { label: 'Paste Nodes…', left: true, any: true, title: 'A new template from nodes copied in Fusion (Cmd+C)', run: async () => { await this.create(); this.browse(); } },
+                { label: 'New Preview', keep: true, title: 'A new preview of this template from the selected title (it must have this template)',
+                    disabled: (fx) => !this.targets().some((q) => q.values.effect === fx.name),
+                    run: async (fx) => {
+                        const l = this.targets().find((q) => q.values.effect === fx.name);
+                        if (!l) return;
+                        try { fx.preview = await App.call('effectPreview', { name: fx.name, uid: l.uid, frame: this.previewFrame(l) }); this.render(); } catch (err) { App.status(err.message, true); }
+                    } },
+                { label: () => (n() ? 'Apply to ' + n() + ' Selected' : 'Apply'), primary: true, disabled: () => !n() || this.busy,
+                    title: () => (n() ? 'Put this template on the selected titles, replacing their effect' : 'Select titles first'),
+                    run: (fx) => this.apply(fx.name) },
+            ],
+        });
     },
 
     previewFrame(l) {

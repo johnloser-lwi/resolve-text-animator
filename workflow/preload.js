@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron/renderer');
 // Every call answers { ok, value } or { ok: false, error }; call() unwraps it
 // and throws the panel's own message.
 const NAMES = ['info', 'layers', 'selectionIds', 'read', 'options', 'frame', 'bounds', 'move', 'place', 'length', 'remove',
-    'playhead', 'playheadFrame', 'describe', 'write', 'add', 'layouts', 'layoutPreview', 'saveLayout', 'deleteLayout', 'restoreLayout', 'placeLayout', 'readLayout', 'onTop', 'reference', 'footage', 'audioClips', 'titlesFrame', 'trimStart', 'stack', 'subtitles', 'enable', 'page', 'fusionLayout', 'fusionCreate', 'fusionClipId', 'fusionWatch', 'fusionPreview', 'clipFrame', 'effectLabel',
+    'playhead', 'playheadFrame', 'describe', 'write', 'add', 'layouts', 'layoutPreview', 'saveLayout', 'deleteLayout', 'restoreLayout', 'placeLayout', 'readLayout', 'onTop', 'reference', 'footage', 'audioClips', 'titlesFrame', 'trimStart', 'stack', 'subtitles', 'enable', 'page', 'fusionLayout', 'fusionCreate', 'openFusion', 'openEdit', 'fusionClipId', 'fusionWatch', 'fusionPreview', 'clipFrame', 'effectLabel',
     'effects', 'saveEffect', 'deleteEffect', 'restoreEffect', 'effectPreview', 'applyEffect', 'copyEffect',
     'nodeTypes', 'chain', 'chainEdit', 'nodeControls', 'nodeWrite', 'nodeValues', 'templateFrom', 'pickFile', 'counter', 'uncounter',
     'fonts', 'fontFile', 'placeDesign'];
@@ -21,3 +21,5 @@ for (const n of NAMES) {
     };
 }
 contextBridge.exposeInMainWorld('ta', api);
+// Main's word that it has Resolve on the Fusion page for a step (App.lockPage).
+contextBridge.exposeInMainWorld('taEvents', { onPage: (fn) => ipcRenderer.on('ta:fusionPage', (_e, on) => fn(!!on)) });

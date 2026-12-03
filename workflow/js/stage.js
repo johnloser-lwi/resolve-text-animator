@@ -296,6 +296,20 @@ const Stage = {
             };
             return;
         }
+        if (this.anchorHandleAt(p)) {
+            const sel = App.selectedLayers();
+            this.drag = {
+                kind: 'scale', anchor: true, p0: p, moved: false, union: this.union(sel),
+                origin: new Map(sel.map((s) => [s.key, {
+                    center: (s.values.textCenter || [0.5, 0.5]).slice(),
+                    size: s.values.textSize || 0.1,
+                    wrap: s.values.textWrap || 0,
+                }])),
+                boxes: new Map(sel.map((s) => [s.key, Object.assign({}, this.box(s))])),
+                s: 1, begun: false, inflight: false, pending: false, final: false,
+            };
+            return;
+        }
         const l = this.hit(p);
         const add = e.shiftKey || e.metaKey;
         if (l) {
@@ -328,7 +342,7 @@ const Stage = {
         }
         if (!d || d.released) {
             const q = this.toFrac(e);
-            const h = App.layers.length ? this.handleAt(q) : null;
+            const h = App.layers.length ? (this.handleAt(q) || this.anchorHandleAt(q)) : null;
             const l = !h && App.layers.length ? this.hit(q) : null;
             const ruler = !h && !l && Overlays.hitRuler(px.x, px.y);
             const g = !h && !l && !ruler && Overlays.hitGuide(px.x, px.y, this.rect);
@@ -336,7 +350,11 @@ const Stage = {
             return;
         }
         const p = this.toFrac(e);
-        if (d.kind === 'scale') { this.scaleMove(d, p, e.altKey, e.metaKey || e.ctrlKey); return; }
+        if (d.kind === 'scale') {
+            if (d.anchor) this.anchorScaleMove(d, p, e.metaKey || e.ctrlKey);
+            else this.scaleMove(d, p, e.altKey, e.metaKey || e.ctrlKey);
+            return;
+        }
         if (d.kind === 'marquee') {
             d.p1 = p;
             const x1 = Math.min(d.p0.x, p.x), x2 = Math.max(d.p0.x, p.x), y1 = Math.min(d.p0.y, p.y), y2 = Math.max(d.p0.y, p.y);
@@ -555,6 +573,53 @@ const Stage = {
         return this.handles().find((h) => Math.abs(p.x - h.x) <= rx && Math.abs(p.y - h.y) <= ry) || null;
     },
 
+    // The resize handle in the middle of the selection: it scales every
+    // selected title about its own anchor point (textCenter), so nothing
+    // moves. Left out on a box too small to leave room to grab it to move.
+    anchorHandle() {
+        const sel = App.selectedLayers();
+        if (!sel.length || this.playing) return null;
+        const u = this.union(sel);
+        if ((u.x2 - u.x1) * this.rect.w < 34 || (u.y2 - u.y1) * this.rect.h < 12) return null;
+        return { x: (u.x1 + u.x2) / 2, y: (u.y1 + u.y2) / 2, cursor: 'nesw-resize' };
+    },
+
+    anchorHandleAt(p) {
+        const h = this.anchorHandle();
+        if (!h) return null;
+        return Math.hypot((p.x - h.x) * this.rect.w, (p.y - h.y) * this.rect.h) <= 7 ? h : null;
+    },
+
+    // Dragging it: up or right is bigger, down or left smaller; half the
+    // box's diagonal doubles the size. 100% snaps; Cmd scales freely.
+    anchorScaleMove(d, p, off) {
+        const W = this.rect.w, H = this.rect.h, u = d.union;
+        const along = ((p.x - d.p0.x) * W - (p.y - d.p0.y) * H) / Math.SQRT2;
+        const R = Math.max(20, Math.hypot((u.x2 - u.x1) * W, (u.y2 - u.y1) * H) / 2);
+        let s = Math.max(0.05, Math.min(20, 1 + along / R));
+        if (!d.moved && Math.abs(s - 1) * R < 3) return;
+        if (!off && $('snap').checked && Math.abs(s - 1) * R <= 7) s = 1;
+        d.moved = true;
+        d.s = s;
+        for (const [k, o] of d.origin) {
+            const f = this.anchorOf(o);
+            const l = App.layer(k);
+            if (l) Object.assign(l.values, this.scaledValues(o, f, s));
+            const b = d.boxes.get(k);
+            App.bounds.set(k, {
+                x1: f.x + (b.x1 - f.x) * s, x2: f.x + (b.x2 - f.x) * s,
+                y1: f.y + (b.y1 - f.y) * s, y2: f.y + (b.y2 - f.y) * s, estimated: b.estimated,
+            });
+        }
+        App.emit('values');
+        this.dragWrite(false);
+    },
+
+    // A title's anchor point, y down: Center is where its anchor sits.
+    anchorOf(o) {
+        return { x: o.center[0], y: 1 - o.center[1] };
+    },
+
     // Scaling: the corner follows the pointer along the box's diagonal, the
     // opposite corner stays put (Alt: the centre stays put). Text size, the
     // centres' distances from that point and any wrap width all scale by the
@@ -603,7 +668,7 @@ const Stage = {
 
     scaleValues(d) {
         const perKey = {};
-        for (const [k, o] of d.origin) perKey[k] = this.scaledValues(o, d.fixed, d.s);
+        for (const [k, o] of d.origin) perKey[k] = this.scaledValues(o, d.anchor ? this.anchorOf(o) : d.fixed, d.s);
         return perKey;
     },
 
@@ -799,6 +864,21 @@ const Stage = {
                 c.lineWidth = 1.5;
                 c.fillRect(X(h.x) - 4, Y(h.y) - 4, 8, 8);
                 c.strokeRect(X(h.x) - 4, Y(h.y) - 4, 8, 8);
+            }
+            // The resize-in-place handle: a ring with a diagonal double arrow.
+            const ah = this.anchorHandle();
+            if (ah) {
+                const hx = X(ah.x), hy = Y(ah.y);
+                c.fillStyle = '#ffffff';
+                c.strokeStyle = '#e8743b';
+                c.lineWidth = 1.5;
+                c.beginPath(); c.arc(hx, hy, 6.5, 0, Math.PI * 2); c.fill(); c.stroke();
+                c.lineWidth = 1.2;
+                c.beginPath();
+                c.moveTo(hx - 3, hy + 3); c.lineTo(hx + 3, hy - 3);
+                c.moveTo(hx + 3, hy - 3); c.lineTo(hx + 0.5, hy - 3); c.moveTo(hx + 3, hy - 3); c.lineTo(hx + 3, hy - 0.5);
+                c.moveTo(hx - 3, hy + 3); c.lineTo(hx - 0.5, hy + 3); c.moveTo(hx - 3, hy + 3); c.lineTo(hx - 3, hy + 0.5);
+                c.stroke();
             }
             const d = this.drag;
             if (d && d.kind === 'scale' && d.moved) {

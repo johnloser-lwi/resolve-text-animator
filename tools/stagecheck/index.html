@@ -21,6 +21,7 @@
     <button id="loadSel" class="only-edit" title="Load the Text Animator titles selected in the timeline">Load Selected</button>
     <button id="loadHead" class="only-edit" title="Load every Text Animator title under Resolve's playhead, and grab that frame as a reference">Load at Frame</button>
     <button id="fusionCreate" class="only-fusion primary" title="Put a Text Animator Layout group in the comp the Fusion page shows: a node per layer, stacked by a MultiMerge, wired in front of MediaOut">Create Text Animator Layout</button>
+    <button id="backEdit" class="only-fusion" title="Back to Resolve's Edit page, with this layout's clip loaded in the panel">← Back to Edit</button>
     <button id="fusionReload" class="only-fusion" title="Read the layout in the comp the Fusion page shows again">Reload Layout</button>
     <label class="check" title="Edit page: load whatever you select in the timeline. Fusion page: follow the clip the Fusion page shows"><input type="checkbox" id="follow" checked> Follow selection</label>
   </div>
@@ -34,6 +35,7 @@
       <option value="title">Title</option>
       <option value="layout">Layout</option>
     </select>
+    <button id="openFusion" class="only-edit not-design" disabled title="Edit the selected layout on the Fusion page: Resolve goes there with its clip showing, and the panel follows. Layouts work best there">Open in Fusion</button>
     <div class="menu">
       <button class="mbtn">Title ▾</button>
       <div class="mlist">
@@ -103,8 +105,8 @@
         <button id="guideBtn" title="Rulers and your own guides">Guides ▾</button>
         <label class="check"><input type="checkbox" id="boxes" checked> Boxes</label>
       </div>
-      <div class="cluster only-edit" title="A frame from Resolve without the titles, to lay out against">
-        <button id="grabRef" title="Grab the frame at Resolve's playhead, without the Text Animator titles, as a reference behind the stage">Grab Reference</button>
+      <div id="refCluster" class="cluster" title="A frame from Resolve without the titles, to lay out against">
+        <button id="grabRef" class="only-edit" title="Grab the frame at Resolve's playhead, without the Text Animator titles, as a reference behind the stage">Grab Reference</button>
         <label class="check"><input type="checkbox" id="showRef" checked> Reference</label>
         <input type="range" id="refOpacity" min="0" max="100" value="100" title="How strongly the reference shows">
         <span id="refInfo" class="dim"></span>
@@ -149,7 +151,7 @@
   </section>
 
   <aside id="inspector">
-    <div id="sideMode"><button data-mode="quick">Quick Effects</button><button data-mode="fx" class="not-design">Effects</button><button data-mode="inspector">Inspector</button></div>
+    <div id="sideMode"><button data-mode="quick" title="Quick Apply (⌘1)">Quick Apply</button><button data-mode="fx" class="not-design" title="Effects (⌘2)">Effects</button><button data-mode="inspector" title="Inspector (⌘3)">Inspector</button></div>
     <div id="quick" class="hidden"></div>
     <div id="fxPage" class="hidden"></div>
     <div id="tabs"></div>
@@ -162,16 +164,26 @@
   <div class="pbox">
     <div class="phead"><span id="pickTitle"></span><button id="pickClose" title="Close (Esc)">✕</button></div>
     <div class="pbody">
-      <div id="pickList"></div>
+      <div class="plist">
+        <div class="psearch"><input id="pickSearch" type="search" placeholder="Search" spellcheck="false"><span id="pickCount" class="dim"></span></div>
+        <div id="pickList"></div>
+      </div>
       <div class="pside">
         <div class="pstage"><img id="pickImg" alt=""><div id="pickEmpty" class="dim">No preview</div></div>
         <div id="pickInfo" class="dim"></div>
-        <div class="pbtns">
-          <button id="pickApply" title="Give the selected titles this layout's look, position and animation, layer by layer; each keeps its text and its place on the timeline">Apply to Selected</button>
-          <button id="pickPlace" class="primary only-edit">Place</button>
-        </div>
+        <div id="pickBtns" class="pbtns"></div>
       </div>
     </div>
+  </div>
+</div>
+
+<div id="lock" class="hidden" aria-live="polite">
+  <div class="lockcard">
+    <div class="lockspin"></div>
+    <div id="lockTitle">Working…</div>
+    <div id="lockDetail" class="dim"></div>
+    <div class="lockwarn">Hands off Resolve and this panel until it is done.</div>
+    <div class="lockfoot"><span id="lockTime" class="dim mono"></span><button id="lockForce" class="hidden" title="Only if it is stuck: the work may still be going on in Resolve">Unlock anyway</button></div>
   </div>
 </div>
 
@@ -202,6 +214,7 @@
 <script src="../../workflow/js/stage.js"></script>
 <script src="../../workflow/js/timebar.js"></script>
 <script src="../../workflow/js/inspector.js"></script>
+<script src="../../workflow/js/picker.js"></script>
 <script src="../../workflow/js/layouts.js"></script>
 <script src="../../workflow/js/quick.js"></script>
 <script src="../../workflow/js/counter.js"></script>

@@ -11,6 +11,7 @@ const path = require('path');
 const { log, DATA_DIR } = require('./lib/log');
 const devhook = require('./lib/devhook');
 const { Timeline } = require('./lib/timeline');
+const undoGuard = require('./lib/undoguard');
 
 const PLUGIN_ID = 'com.johnlwi.textanimator.layout';
 const LAYOUT_DIR = path.join(DATA_DIR, 'layouts');
@@ -42,6 +43,8 @@ function getResolve() {
 }
 
 const timeline = new Timeline(getResolve);
+// The panel locks while Resolve is on the Fusion page for a step (App.lockPage).
+timeline.pageHook = (on) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ta:fusionPage', on); };
 
 // One call into Resolve at a time.
 let chain = Promise.resolve();
@@ -87,6 +90,8 @@ handle('fusionLayout', ({ clip, groups } = {}) => timeline.fusionLayout(clip, gr
 handle('fusionWatch', () => timeline.fusionWatch());
 handle('fusionPreview', ({ clip, groups }) => timeline.fusionPreview(clip, groups));
 handle('fusionCreate', () => timeline.fusionCreate(DATA_DIR));
+handle('openEdit', () => timeline.openEdit());
+handle('openFusion', ({ clip }) => timeline.openOnFusion(String(clip).split('#')[0]));
 handle('fusionClipId', async () => { const c = await timeline.fusionClip(); return c ? c.uid : null; });
 handle('clipFrame', ({ uid, frame, max }) => timeline.clipFrame(uid, frame, max));
 handle('selectionIds', () => timeline.selectionIds());
@@ -162,14 +167,29 @@ handle('describe', async ({ key }) => {
 
 // values: the same for every key; perKey: { key: values } (a nudge that moves
 // each layer by its own amount). undo: see ta.write.
+// The writes go clip by clip, each clip one undo step (lib/undoguard.js).
 handle('write', async ({ keys, values, perKey, undo, label }) => {
     const done = [];
-    for (const k of keys || Object.keys(perKey || {})) {
-        await timeline.write(k, perKey ? perKey[k] : values, undo || 'both', label);
-        done.push(k);
+    for (const [uid, ks] of byClip(keys || Object.keys(perKey || {}))) {
+        const comp = await timeline.comp(uid);
+        await undoGuard.guarded(uid, comp, undo || 'both', ks, async (k, m) => {
+            await timeline.write(k, perKey ? perKey[k] : values, m, label);
+            done.push(k);
+        }, log);
     }
     return done;
 });
+
+// Keys ("uid#tool") grouped by clip, in order.
+function byClip(keys) {
+    const m = new Map();
+    for (const k of keys) {
+        const uid = String(k).split('#')[0];
+        if (!m.has(uid)) m.set(uid, []);
+        m.get(uid).push(k);
+    }
+    return m;
+}
 
 // A new title: placed, then given its values. Returns the new layer.
 async function addLayer({ start, length, fromTrack, values }) {
@@ -411,7 +431,22 @@ async function fx(key, step) {
         const r = await ta.effects(await timeline.comp(uid), tool, { op: 'read' });
         if (r.legacy) await moveOut(uid, tool);
     }
-    return ta.effects(await timeline.comp(uid), tool, step);
+    const run = async () => ta.effects(await timeline.comp(uid), tool, step);
+    // Nodes are made only in a comp that has been open on the Fusion page
+    // (ta.hasFrame): if this one has not, it is opened there for the step,
+    // and the Edit page and playhead put back. Once a session per title.
+    const makes = step.op === 'add' || (step.op === 'set' && step.nodes && step.nodes.length > 0);
+    if (!makes || await ta.hasFrame(await timeline.comp(uid)).catch(() => true)) return run();
+    let ran = false;
+    try {
+        return await timeline.onFusionPage(uid, () => { ran = true; return run(); });
+    } catch (e) {
+        if (ran) throw e;
+        // The Fusion page would not show it (another clip over its start):
+        // made here, it may not redraw live until the project is reopened.
+        log('effect: made without the Fusion page for', uid, String(e));
+        return run();
+    }
 }
 // A layer of a Fusion layout, or the whole layout: Fusion scripting cannot
 // make or delete a node inside a group, so a structural step rebuilds the
@@ -567,9 +602,11 @@ handle('nodeValues', async ({ keys, node, ids }) => {
 });
 handle('nodeWrite', async ({ keys, node, values, undo, label }) => {
     const done = [];
-    for (const key of keys) {
-        const [uid] = key.split('#');
-        if (await ta.nodeWrite(await timeline.comp(uid), node, values, undo, label)) done.push(key);
+    for (const [uid, ks] of byClip(keys)) {
+        const comp = await timeline.comp(uid);
+        await undoGuard.guarded(uid, comp, undo || 'both', ks, async (key, m) => {
+            if (await ta.nodeWrite(comp, node, values, m, label)) done.push(key);
+        }, log);
     }
     // The last write of a drag (or a single edit): show it in Resolve's viewer.
     if (done.length && undo !== 'begin' && undo !== 'none') await refresh();
@@ -599,10 +636,12 @@ handle('templateFrom', async ({ key, name, frame }) => {
 // to will-quit's CleanUp.
 let resetState = 'idle';   // 'idle' | 'running' | 'done'
 function resetPreview() {
-    if (resetState !== 'idle' || !timeline.previewing) return null;
+    if (resetState !== 'idle' || (!timeline.previewing && !undoGuard.anyOpen())) return null;
     resetState = 'running';
     const clip = timeline.previewing;
-    return Promise.race([timeline.fusionPreview(clip, null), new Promise((r) => setTimeout(r, 2500))])
+    // A drag's undo step still open in a comp is closed too (lib/undoguard.js).
+    const work = Promise.all([undoGuard.closeAll(log), clip ? timeline.fusionPreview(clip, null) : null]);
+    return Promise.race([work, new Promise((r) => setTimeout(r, 2500))])
         .catch((err) => log('preview reset', String(err)))
         .finally(() => { resetState = 'done'; });
 }

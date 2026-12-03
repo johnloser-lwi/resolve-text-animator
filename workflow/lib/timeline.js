@@ -1104,6 +1104,38 @@ class Timeline {
         if (!shown || shown.uid !== clipUid) throw new Error('Show the layout\'s clip on the Fusion page to add or remove layers.');
     }
 
+    // Takes Resolve to the Fusion page with this clip showing, and stays
+    // there (Open in Fusion). The playhead stays if it is in the clip, else
+    // goes to its start. The Fusion page shows the top clip at the playhead,
+    // so a clip under another one there cannot be shown: { shown: false }.
+    async openOnFusion(clipUid) {
+        const { resolve, tl } = await this.ctx();
+        const { fps, drop } = await this.rate(tl);
+        const it = await this.item(clipUid);
+        const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
+        const at = await this.playheadFrame().catch(() => null);
+        if (at == null || at < s || at >= e) { try { await tl.SetCurrentTimecode(frameToTc(Math.min(e - 1, s + 1), fps, drop)); } catch { /* try anyway */ } }
+        await resolve.OpenPage('fusion');
+        let shown = null;
+        for (let t0 = Date.now(); Date.now() - t0 < 4000; ) {
+            shown = await this.fusionClip().catch(() => null);
+            if (shown && shown.uid === clipUid) return { shown: true };
+            await new Promise((r) => setTimeout(r, 100));
+        }
+        return { shown: false, covered: !!shown };
+    }
+
+    // Back to the Edit page (Back to Edit on the Fusion page).
+    async openEdit() {
+        const { resolve } = await this.ctx();
+        await resolve.OpenPage('edit');
+        for (let t0 = Date.now(); Date.now() - t0 < 3000; ) {
+            if ((await this.page().catch(() => null)) === 'edit') return true;
+            await new Promise((r) => setTimeout(r, 100));
+        }
+        return false;
+    }
+
     // Runs fn where Fusion can build groups: the Fusion page showing this
     // clip. From another page the panel goes there (the playhead in the
     // clip), runs fn, and comes back, the page and playhead as they were.
@@ -1116,9 +1148,18 @@ class Timeline {
         try { tcBefore = await tl.GetCurrentTimecode(); } catch { /* none */ }
         const it = await this.item(clipUid);
         const s = Number(await it.GetStart()), e = Number(await it.GetEnd());
-        try { await tl.SetCurrentTimecode(frameToTc(Math.min(e - 1, s + 1), fps, drop)); } catch { /* try anyway */ }
-        await resolve.OpenPage('fusion');
+        const at = Math.min(e - 1, s + 1);
+        // The panel locks itself meanwhile (main.js sends it on).
+        if (this.pageHook) this.pageHook(true);
+        try { await tl.SetCurrentTimecode(frameToTc(at, fps, drop)); } catch { /* try anyway */ }
+        // The Fusion page shows the top clip under the playhead: clips above
+        // this one there (stacked titles, split pieces) are turned off for
+        // the visit and back on after.
+        let covers = [];
         try {
+            covers = await this.coversAt(tl, it, at);
+            for (const c of covers) await c.SetClipEnabled(false);
+            await resolve.OpenPage('fusion');
             let shown = null;
             for (let t0 = Date.now(); Date.now() - t0 < 4000; ) {
                 shown = await this.fusionClip().catch(() => null);
@@ -1128,9 +1169,44 @@ class Timeline {
             if (!shown || shown.uid !== clipUid) throw new Error('The Fusion page would not show that clip (is another clip above it at its start?).');
             return await fn();
         } finally {
-            await resolve.OpenPage(page || 'edit');
-            if (tcBefore) { try { await tl.SetCurrentTimecode(tcBefore); } catch { /* left there */ } }
+            try { await this.backFromFusion(resolve, tl, page, tcBefore); }
+            finally {
+                for (const c of covers) { try { await c.SetClipEnabled(true); } catch (err) { log('could not turn a clip back on', String(err)); } }
+                if (this.pageHook) this.pageHook(false);
+            }
         }
+    }
+
+    // The clips on tracks above `it`, turned on, at frame `at`.
+    async coversAt(tl, it, at) {
+        const [, track] = listOf(await it.GetTrackTypeAndIndex());
+        const n = Number(await tl.GetTrackCount('video'));
+        const out = [];
+        for (let t = Number(track) + 1; t <= n; t++) {
+            for (const c of listOf(await tl.GetItemListInTrack('video', t))) {
+                if (Number(await c.GetStart()) <= at && at < Number(await c.GetEnd()) && (await c.GetClipEnabled()) !== false) out.push(c);
+            }
+        }
+        return out;
+    }
+
+    async backFromFusion(resolve, tl, page, tcBefore) {
+        await resolve.OpenPage(page || 'edit');
+        // Right after the page switch a playhead move can be ignored: wait
+        // for the page, then set it until it holds.
+        for (let t0 = Date.now(); Date.now() - t0 < 2000; ) {
+            if ((await this.page().catch(() => null)) === (page || 'edit')) break;
+            await new Promise((r) => setTimeout(r, 50));
+        }
+        // Resolve can move it once more a moment after the switch, though it
+        // read back right: it has to read right several times running.
+        let held = 0;
+        for (let t0 = Date.now(); tcBefore && held < 4 && Date.now() - t0 < 4000; ) {
+            if ((await tl.GetCurrentTimecode().catch(() => null)) === tcBefore) held++;
+            else { held = 0; try { await tl.SetCurrentTimecode(tcBefore); } catch { /* try again */ } }
+            await new Promise((r) => setTimeout(r, 150));
+        }
+        if (tcBefore && held < 4) log('fusion page: the playhead did not stay at', tcBefore);
     }
 
     // A new layout clip: a Fusion Composition over [start, start + length) on

@@ -162,6 +162,7 @@
         },
         effects: async () => clone(window.mockTemplates),
         applyEffect: async ({ keys, name }) => {
+            await new Promise((r) => setTimeout(r, window.mockSlow || 0));
             for (const key of keys) {
                 const uid = key.split('#')[0];
                 const t = name && window.mockTemplates.find((x) => x.name === name);
@@ -236,6 +237,8 @@
             }) };
         },
         page: async () => window.mockPage || 'edit',
+        openEdit: async () => { window.mockPage = 'edit'; return true; },
+        openFusion: async () => { await new Promise((r) => setTimeout(r, 800)); window.mockPage = 'fusion'; return { shown: true }; },
         fusionClipId: async () => null,
         fusionLayout: async () => ({ clip: null, group: null, layers: [] }),
         fusionCreate: async () => { throw new Error('not in the mock'); },

@@ -1011,6 +1011,44 @@ bool metalUploadImage(void* queue, const float* data, int width, int height, Met
   }
 }
 
+bool metalWrapPixels(void* queue, const PixelStore& pixels, int width, int height,
+                     std::shared_ptr<const void> keep, MetalImage* out,
+                     std::shared_ptr<void>* hold) {
+  if (!queue || width <= 0 || height <= 0 || !out || !hold) return false;
+  const size_t floats = size_t(width) * size_t(height) * 4;
+  if (pixels.size() < floats) return false;
+  const size_t page = pixelPageSize();
+  const size_t length = (floats * sizeof(float) + page - 1) / page * page;
+  // PixelStore starts on a page and owns whole pages, so `length` is its own.
+  if (keep && reinterpret_cast<uintptr_t>(pixels.data()) % page == 0) {
+    @autoreleasepool {
+      id<MTLDevice> dev = asQueue(queue).device;
+      // The block holds `keep` -- and so the pixels -- until Metal releases the
+      // buffer, which is after every command buffer that read it has finished.
+      std::shared_ptr<const void> owner = std::move(keep);
+      id<MTLBuffer> b = [dev newBufferWithBytesNoCopy:const_cast<float*>(pixels.data())
+                                               length:length
+                                              options:MTLResourceStorageModeShared
+                                          deallocator:^(void*, NSUInteger) {
+                                            (void)owner;
+                                          }];
+      if (b) {
+        void* raw = (__bridge_retained void*)b;
+        *hold = std::shared_ptr<void>(raw, [](void* p) {
+          if (p) CFBridgingRelease(p);
+        });
+        out->buffer = raw;
+        out->width = width;
+        out->height = height;
+        out->rowStride = std::ptrdiff_t(width) * 4;
+        out->offset = 0;
+        return true;
+      }
+    }
+  }
+  return metalUploadImage(queue, pixels.data(), width, height, out, hold);
+}
+
 bool metalUnderlay(const MetalImage& dst, const MetalImage* under, const MetalImage* input,
                    int inputX, int inputY, const RectI& window, void* queue) {
   const bool haveUnder = under && under->valid();

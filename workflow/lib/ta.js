@@ -113,10 +113,12 @@ function write(comp, toolName, values, undo = 'both', label = 'Text Animator Lay
     const names = Object.keys(vals).sort((a, b) => rank(a) - rank(b));
     const pairs = names.map((n) => [n, vals[n]]);
     return runLua(comp, FIND + `
-local t = __findTA(ARGS.tool)
-if not t then error("no Text Animator node " .. tostring(ARGS.tool)) end
+-- The undo step opens before anything can fail and always closes, so a drag
+-- never leaves one open (lib/undoguard.js).
 if ARGS.undo == "both" or ARGS.undo == "begin" then comp:StartUndo(ARGS.label) end
+local t = __findTA(ARGS.tool)
 local ok, err = pcall(function()
+  if not t then error("no Text Animator node " .. tostring(ARGS.tool)) end
   local function pick(opts, want)
     if want == nil or want == "" then return nil end
     local w = string.lower(want)
@@ -128,7 +130,7 @@ local ok, err = pcall(function()
       -- Keyed text (a counter): a plain write would only add a key at
       -- the comp's current frame.
       if t.textString:GetConnectedOutput() ~= nil then
-        error("This title counts: change its text with Counter (Quick Effects), or remove the counter first.")
+        error("This title counts: change its text with Counter (Quick Apply), or remove the counter first.")
       end
       t:SetInput("textString", p[2])
     end
@@ -545,12 +547,15 @@ return r`, { node }, 15000);
 function nodeWrite(comp, node, values, undo = 'both', label = 'Effect') {
     const pairs = Object.entries(values);
     return runLua(comp, `
+-- The undo step opens and closes whatever happens (lib/undoguard.js).
 local t = comp:FindTool(ARGS.node)
-if not t then return false end
 if ARGS.undo == "both" or ARGS.undo == "begin" then comp:StartUndo(ARGS.label) end
-for _, p in ipairs(ARGS.pairs) do t:SetInput(p[1], p[2]) end
+local ok, err = pcall(function()
+  if t then for _, p in ipairs(ARGS.pairs) do t:SetInput(p[1], p[2]) end end
+end)
 if ARGS.undo == "both" or ARGS.undo == "end" then comp:EndUndo(true) end
-return true`, { node, pairs, undo, label });
+if not ok then error(err) end
+return t ~= nil`, { node, pairs, undo, label });
 }
 
 // The values of named settings of one effect node (ids from nodeControls,
@@ -580,4 +585,12 @@ end
 return r`, {}, 20000);
 }
 
-module.exports = { listTools, describe, read, options, write, counter, uncounter, effects, nodeControls, nodeWrite, nodeValues, nodeTypes };
+// Whether the comp has a Fusion frame: it has been open on the Fusion page
+// since Resolve started. A Drop Shadow made by script in a comp without one
+// stops the Edit page redrawing that clip on Inspector changes until the
+// project is reopened (Resolve 21.2.1, measured); made with one, it is fine.
+function hasFrame(comp) {
+    return runLua(comp, 'return comp.CurrentFrame ~= nil', {}, 5000);
+}
+
+module.exports = { listTools, describe, read, options, write, counter, uncounter, effects, nodeControls, nodeWrite, nodeValues, nodeTypes, hasFrame };

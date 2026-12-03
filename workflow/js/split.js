@@ -84,8 +84,8 @@ const Split = {
         const frame = l.start + Math.floor((l.end - l.start) / 2);
         const len = l.end - l.start;
         const base = App.copyValues(l);
-        const made = [];
-        let scratch = null;
+        const made = [], pieces = [];
+        let scratch = null, lost = null;
         try {
             // Where each piece is in the original.
             App.status('Measuring the ' + this.NAMES[mode === 'line' ? 'word' : mode] + 's…');
@@ -141,6 +141,19 @@ const Split = {
                 for (const k of Object.keys(this.QUIET)) back[k] = base[k];
                 await App.call('write', { keys: [layer.key], label: 'Text Animator Layout: split',
                     values: Object.assign(back, bullets, { textStyles: own, textCenter: [c0[0] + dx, c0[1] - dy] }) });
+                pieces.push(layer);
+            }
+            // Each piece keeps the original's effect (Effects page), if it has
+            // one. Pieces stay even if it cannot be put on; the original's
+            // label is not needed: a chain built by hand is copied too.
+            for (const [i, layer] of pieces.entries()) {
+                App.status('Splitting: the effect on ' + (i + 1) + ' of ' + pieces.length + '…');
+                try {
+                    await App.call('copyEffect', { from: l.key, to: layer.key });
+                } catch (e) {
+                    if (/no effect on that title/i.test(e.message)) break;
+                    lost = e.message;
+                }
             }
             await App.call('enable', { uid: l.uid, on: false });
         } catch (e) {
@@ -150,6 +163,7 @@ const Split = {
             return;
         }
         await App.load('uids', made);
-        App.status('Split into ' + made.length + ' ' + this.NAMES[mode] + ' titles on V' + (l.track + 1) + ' up' + (App.design ? ' in place of the original' : '; the original is turned off on V' + l.track));
+        if (lost) { App.status('Split, but not every piece has the effect: ' + lost, true); return; }
+        App.status('Split into' + made.length + ' ' + this.NAMES[mode] + ' titles on V' + (l.track + 1) + ' up' + (App.design ? ' in place of the original' : '; the original is turned off on V' + l.track));
     },
 };

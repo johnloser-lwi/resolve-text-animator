@@ -30,6 +30,7 @@
 #include "animator.h"
 #include "device_memory.h"
 #include "image_view.h"
+#include "pixel_store.h"
 #include "segmentation.h"
 
 namespace rta {
@@ -120,6 +121,15 @@ bool metalCompositeGroups(const MetalImage& dst, const MetalImage& src,
 // the buffer could not be made.
 bool metalUploadImage(void* queue, const float* data, int width, int height, MetalImage* out,
                       std::shared_ptr<void>* hold);
+
+// A drawn text's pixels (`width` x `height`, top-down RGBA) for the GPU, read
+// where they lie: no copy, and nothing kept on the GPU between frames. `keep`
+// owns `pixels` and is held until the GPU has finished with them, so the text
+// may be redrawn or dropped meanwhile. Falls back to a copy (metalUploadImage)
+// if the memory cannot be wrapped. `hold` as there.
+bool metalWrapPixels(void* queue, const PixelStore& pixels, int width, int height,
+                     std::shared_ptr<const void> keep, MetalImage* out,
+                     std::shared_ptr<void>* hold);
 
 // underlay() of compositor.h, on the GPU: `under` and then `input` beneath what
 // dst holds, within `window`. Either may be null. `input` covers dst pixels

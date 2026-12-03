@@ -23,6 +23,58 @@ const App = {
         el.textContent = msg || '';
         el.classList.toggle('err', !!isErr);
         if (isErr) console.warn(msg);
+        if (this.lockDepth && !isErr) $('lockDetail').textContent = msg || '';
+    },
+
+    // --- The lock: while the panel works on Resolve (adding effects, page
+    // switches, splitting, placing), the whole window takes no clicks or
+    // keys and says what is going on, so nothing is started half way.
+    // work() runs fn under it; nested calls keep the outer title. Calls in
+    // SLOW lock on their own; so does main's Fusion-page visit (lockPage).
+    lockDepth: 0,
+    SLOW: {
+        applyEffect: 'Putting the effect on', copyEffect: 'Copying the effect', chainEdit: 'Changing the effect stack',
+        placeLayout: 'Placing the layout', placeDesign: 'Placing the design', counter: 'Making the counter',
+        uncounter: 'Removing the counter', saveLayout: 'Saving the layout', templateFrom: 'Saving the template',
+        effectPreview: 'Making a preview', fusionCreate: 'Creating the layout', openFusion: 'Opening the layout on the Fusion page', openEdit: 'Going back to the Edit page',
+    },
+    async work(title, fn) {
+        this.lockOn(title);
+        try { return await fn(); } finally { this.lockOff(); }
+    },
+    lockOn(title) {
+        const el = $('lock');
+        if (this.lockDepth++ === 0) {
+            $('lockTitle').textContent = (title || 'Working') + '…';
+            $('lockDetail').textContent = '';
+            $('lockForce').classList.add('hidden');
+            el.classList.remove('hidden', 'shown');
+            const t0 = Date.now();
+            // In the lock, the keyboard does nothing either.
+            this.lockKeys = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+            window.addEventListener('keydown', this.lockKeys, true);
+            if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+            for (const p of document.querySelectorAll('.popover')) p.classList.add('hidden');
+            this.lockTick = setInterval(() => {
+                const s = Math.round((Date.now() - t0) / 1000);
+                if (Date.now() - t0 > 250) el.classList.add('shown');
+                $('lockTime').textContent = s ? s + ' s' : '';
+                if (s >= 45) $('lockForce').classList.remove('hidden');
+            }, 125);
+            $('lockForce').onclick = () => { this.lockDepth = 1; this.lockOff(); };
+        }
+    },
+    lockOff() {
+        if (this.lockDepth === 0 || --this.lockDepth > 0) return;
+        clearInterval(this.lockTick);
+        window.removeEventListener('keydown', this.lockKeys, true);
+        $('lock').classList.add('hidden');
+        $('lock').classList.remove('shown');
+    },
+    // Main says when it has Resolve on the Fusion page for a step.
+    lockPage(on) {
+        if (on) { this.lockOn('Working in Resolve'); $('lockDetail').textContent = 'Resolve shows the title on the Fusion page for a moment, then comes back.'; this.pageLock = (this.pageLock || 0) + 1; }
+        else if (this.pageLock > 0) { this.pageLock--; this.lockOff(); }
     },
 
     // Which Resolve page the panel works for: 'edit', 'fusion' or 'other'
@@ -110,6 +162,8 @@ const App = {
             if (l && l.fusion) arg = Object.assign({}, arg, { base: l.base || 0 });
         }
         this.busy++;
+        const slow = !this.design && this.SLOW[name];
+        if (slow) this.lockOn(slow);
         // In Design mode, the design answers for Resolve (js/design.js).
         try { return this.design ? await Design.call(name, arg || {}) : await window.ta[name](arg); }
         catch (e) {
@@ -121,7 +175,7 @@ const App = {
             }
             throw e;
         }
-        finally { this.busy--; }
+        finally { this.busy--; if (slow) this.lockOff(); }
     },
 
     async dropGone() {
@@ -293,7 +347,7 @@ const App = {
             return l && l.values.counter && v && v.textString !== undefined;
         });
         if (counting.length) {
-            this.status('That title counts: change its text with Counter… in Quick Effects, or Remove the counter first', true);
+            this.status('That title counts: change its text with Counter… in Quick Apply, or Remove the counter first', true);
             keys = keys.filter((k) => !counting.includes(k));
             if (opts.perKey) opts = Object.assign({}, opts, { perKey: Object.fromEntries(keys.map((k) => [k, opts.perKey[k]])) });
             else opts = Object.assign({}, opts, { keys });

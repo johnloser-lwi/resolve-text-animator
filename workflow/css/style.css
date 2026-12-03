@@ -187,7 +187,12 @@ select { width: 100%; }
 #picker .phead { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; }
 #picker .phead button { border: none; background: transparent; color: var(--dim); font-size: 14px; }
 #picker .pbody { flex: 1; display: flex; min-height: 0; }
-#pickList { width: 360px; overflow-y: auto; border-right: 1px solid var(--line); padding: 6px; }
+#picker .plist { width: 360px; display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; }
+#picker .psearch { display: flex; align-items: center; gap: 8px; padding: 8px 8px 4px; }
+#pickSearch { flex: 1; min-width: 0; }
+#pickCount { font-size: 11px; white-space: nowrap; }
+#pickList { flex: 1; overflow-y: auto; padding: 6px; }
+.lrow .badge { display: inline-block; margin-top: 4px; font-size: 10px; color: var(--accent); }
 #pickList .empty { padding: 20px; color: var(--dim); line-height: 1.6; }
 .lrow { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 6px; cursor: pointer; position: relative; }
 .lrow:hover { background: var(--panel2); }
@@ -209,8 +214,23 @@ select { width: 100%; }
 #pickEmpty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 #pickInfo { line-height: 1.5; }
 #picker .pbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; }
-#pickPlace, #pickApply { padding: 6px 18px; }
-#pickApply:disabled { opacity: .45; }
+#picker .pbtns button { padding: 6px 18px; }
+#picker .pbtns button:disabled { opacity: .45; }
+#picker .pbtns .pleft { margin-right: auto; }
+
+/* The lock while the panel works on Resolve (App.work). It takes every
+   click at once; the card shows after a moment, so a quick call does not
+   flash it. */
+#lock { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; cursor: progress; }
+#lock.shown { background: rgba(0,0,0,.55); }
+#lock .lockcard { visibility: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px 26px; width: 380px; text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,.5); cursor: default; }
+#lock.shown .lockcard { visibility: visible; }
+#lockTitle { font-weight: 600; font-size: 14px; margin-top: 12px; }
+#lockDetail { margin-top: 6px; min-height: 16px; line-height: 1.45; }
+#lock .lockwarn { margin-top: 12px; padding: 7px 10px; border-radius: 6px; background: rgba(255,180,60,.1); color: #f0b65a; font-size: 12px; }
+#lock .lockfoot { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; min-height: 24px; }
+#lock .lockspin { width: 28px; height: 28px; margin: 0 auto; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: lockspin .8s linear infinite; }
+@keyframes lockspin { to { transform: rotate(360deg); } }
 
 /* The stage's Overlays and Guides menus */
 .popover { position: fixed; z-index: 50; background: #232327; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; min-width: 220px; box-shadow: 0 6px 24px rgba(0,0,0,0.5); }
@@ -223,6 +243,9 @@ select { width: 100%; }
 
 /* Which page Resolve shows (App.setPage): each gets its own controls. */
 body[data-page="fusion"] .only-edit, body:not([data-page="fusion"]) .only-fusion { display: none !important; }
+/* On the Fusion page a reference grabbed on the Edit page can be shown or
+   hidden there too (grabbing one needs the Edit page); none, none shows. */
+body[data-page="fusion"] #refCluster.noref { display: none !important; }
 body[data-page="other"] main { opacity: .35; pointer-events: none; }
 .pagebanner { padding: 6px 12px; background: #2a2418; color: #e9c98f; border-bottom: 1px solid var(--line); font-size: 12px; }
 .pagebanner:empty { display: none; }

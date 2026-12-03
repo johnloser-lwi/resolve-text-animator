@@ -122,7 +122,7 @@
         // The settings a layer counts with, or null.
         of(l) { return l && l.values.counter && l.values.counter.from !== undefined ? l.values.counter : null; },
 
-        // A line for Quick Effects.
+        // A line for Quick Apply.
         describe(l) {
             const s = this.of(l);
             if (!s) return l && l.values.counter ? 'Its Text is keyed, but not by Counter.' : 'Not counting. Counter… puts a number in the text that counts from one value to another.';

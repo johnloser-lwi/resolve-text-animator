@@ -181,6 +181,7 @@ async function box(comp, tool) {
 async function setRanges(comp, spans, label) {
     return runLua(comp, `
 comp:StartUndo(ARGS.label)
+local __ok, __err = pcall(function()   -- the step closes even if this fails
 for _, s in ipairs(ARGS.spans) do
   local t = comp:FindTool(s.tool)
   if t then
@@ -195,7 +196,9 @@ for _, s in ipairs(ARGS.spans) do
     end
   end
 end
+end)
 comp:EndUndo(true)
+if not __ok then error(__err, 0) end
 return true`, { spans, label: label || 'Text Animator Layout' });
 }
 
@@ -238,16 +241,22 @@ for i, name in ipairs(ARGS.tools) do
   lo[i - 1] = numOf[name]
 end
 comp:StartUndo(ARGS.label)
+local __ok, __err = pcall(function()   -- the step closes even if this fails
 p.merge:SetInput("LayerOrder", lo)
+end)
 comp:EndUndo(true)
+if not __ok then error(__err, 0) end
 return true`, { group, tools, label: label || 'Text Animator Layout: order' });
 }
 
 async function setPass(comp, tool, pass) {
     return runLua(comp, `local t = comp:FindTool(ARGS.tool); if not t then error("no node " .. ARGS.tool) end
 comp:StartUndo("Text Animator Layout: " .. (ARGS.pass and "turn off" or "turn on"))
+local __ok, __err = pcall(function()   -- the step closes even if this fails
 t:SetAttrs({ TOOLB_PassThrough = ARGS.pass })
+end)
 comp:EndUndo(true)
+if not __ok then error(__err, 0) end
 return true`, { tool, pass: !!pass });
 }
 
@@ -415,6 +424,7 @@ if pre and co0 and co0:GetTool().Name == pre.Name then
 end
 local co = inp and inp:GetConnectedOutput()
 comp:StartUndo("Text Animator Layout: wire in")
+local __ok, __err = pcall(function()   -- the step closes even if this fails
 if co then
   local m = comp:AddTool("Merge", ARGS.x + 1, ARGS.y + 2)
   m:SetAttrs({ TOOLS_Name = "TAL_Over" })
@@ -424,7 +434,9 @@ if co then
 else
   inp:ConnectTo(g:FindMainOutput(1))
 end
+end)
 comp:EndUndo(true)
+if not __ok then error(__err, 0) end
 return "wired"`, { name, out: info.out, x: info.x, y: info.y });
     return name;
 }
@@ -612,6 +624,7 @@ async function relinkAfter(comp, group, before, order, remove) {
     await runLua(comp, LUA_FIND + `
 local g = __layout(ARGS.group)
 comp:StartUndo("Text Animator Layout: relink")
+local __ok, __err = pcall(function()   -- the step closes even if this fails
 for _, l in ipairs(ARGS.ins) do local s = comp:FindTool(l.tool); if s then g:ConnectInput(l.id, s) end end
 for _, l in ipairs(ARGS.outs) do local t = comp:FindTool(l.tool); if t then t:ConnectInput(l.id, g) end end
 for _, r in ipairs(ARGS.ranges) do
@@ -629,7 +642,9 @@ for i, name in ipairs(ARGS.order) do if numOf[name] then lo[#lo + 1] = numOf[nam
 local t = {}
 for i, n in ipairs(lo) do t[i - 1] = n end
 p.merge:SetInput("LayerOrder", t)
+end)
 comp:EndUndo(true)
+if not __ok then error(__err, 0) end
 return true`, { group, ins: before.ins, outs: before.outs, ranges: before.ranges.filter((r) => !remove.includes(r.tool)), order });
 }
 
@@ -672,6 +687,7 @@ if not sw and #want == 0 then return "comp" end
 for _, n in ipairs(want) do if not comp:FindTool(n) then error("No layout " .. tostring(n)) end end
 local fv = comp.CurrentFrame and comp.CurrentFrame.FlowView
 comp:StartUndo(#want > 0 and "Text Animator Layout: preview the layout" or "Text Animator Layout: preview the comp")
+local __ok, __err = pcall(function()   -- the step closes even if this fails
 -- The panel's own nodes, in its orange.
 local function orange(t) t.TileColor = { R = 0.91, G = 0.455, B = 0.231 } end
 -- Where MediaOut is: new nodes go beside it. (Real coordinates: AddTool at
@@ -710,7 +726,9 @@ if #want > 0 then
 else
   sw:SetInput("Source", 0)
 end
+end)
 comp:EndUndo(true)
+if not __ok then error(__err, 0) end
 return #want > 0 and "layout" or "comp"`, { groups });
 }
 

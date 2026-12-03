@@ -1,4 +1,4 @@
-// Quick Effects: the common animations as a few buttons, for the selected
+// Quick Apply: the common animations as a few buttons, for the selected
 // layers. Every button writes ordinary Text Animator controls (the mapping is
 // in the tables below), so the Inspector shows exactly what was set and can
 // take it further.
@@ -63,6 +63,13 @@
     const svg = (body) => '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">' + body + '</svg>';
     const line = (x1, y1, x2, y2) => '<rect x="' + Math.min(x1, x2) + '" y="' + Math.min(y1, y2) + '" width="' + (Math.abs(x2 - x1) || 1.5) + '" height="' + (Math.abs(y2 - y1) || 1.5) + '" opacity=".9"/>';
     const box = (x, y, w, h) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="1" opacity=".55"/>';
+    // Justify: lines of text lined up left, centred or right.
+    const tl = (x, y, w) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="2" rx="1"/>';
+    const JUSTIFY = [
+        svg(tl(4, 6, 16) + tl(4, 11, 10) + tl(4, 16, 13)),
+        svg(tl(4, 6, 16) + tl(7, 11, 10) + tl(5.5, 16, 13)),
+        svg(tl(4, 6, 16) + tl(10, 11, 10) + tl(7, 16, 13)),
+    ];
     const ICONS = {
         left: svg(line(3, 3, 3, 21) + box(6, 6, 13, 4) + box(6, 14, 8, 4)),
         hcenter: svg(line(11.25, 3, 11.25, 21) + box(5, 6, 14, 4) + box(8, 14, 8, 4)),
@@ -258,6 +265,40 @@
             arr.appendChild(tools);
             b.appendChild(arr);
 
+            // Text: how the lines line up with each other (Justify), and which
+            // point of the text sits on its position (Anchor).
+            const txt = h('div', 'qsec');
+            txt.appendChild(h('div', 'qhead', 'Text'));
+            const jseg = h('div', 'qseg qjust');
+            this.justBtns = [[0, 'left'], [1, 'centre'], [2, 'right']].map(([i, name]) => {
+                const x = h('button', 'qicon');
+                x.innerHTML = JUSTIFY[i];
+                x.title = 'Justify ' + name + ': lines of different lengths line up on the ' + name;
+                x.onclick = () => this.set({ textJustify: i }, 'justify ' + name);
+                jseg.appendChild(x);
+                return [i, x];
+            });
+            const jrow = h('div', 'qrow');
+            jrow.append(h('label', null, 'Justify'), jseg);
+            txt.appendChild(jrow);
+            const pad = h('div', 'qpad qanchor');
+            const HN = ['left', 'centre', 'right'], VN = ['top', 'middle', 'bottom'];
+            this.anchorBtns = [];
+            for (let av = 0; av < 3; av++) {
+                for (let ah = 0; ah < 3; ah++) {
+                    const x = h('button', null, '');
+                    x.title = 'Anchor ' + (av === 1 && ah === 1 ? 'centre' : VN[av] + ' ' + HN[ah]) +
+                        ': this point of the text sits on its position, and stays put when the text grows or changes. The text does not move.';
+                    x.onclick = () => this.setAnchor(ah, av);
+                    pad.appendChild(x);
+                    this.anchorBtns.push([ah, av, x]);
+                }
+            }
+            const arow = h('div', 'qrow qtall');
+            arow.append(h('label', null, 'Anchor'), pad);
+            txt.appendChild(arow);
+            b.appendChild(txt);
+
             // Looks
             const looks = h('div', 'qsec');
             const lh = h('div', 'qhead qlookhead');
@@ -290,7 +331,52 @@
             this.sections = {};
             for (const stage of ['in', 'out']) this.sections[stage] = this.stageSection(stage, h);
             b.append(this.sections.in.el, this.sections.out.el, this.counterSection(h), this.seqSection(h));
+            this.foldable();
             this.update();
+        },
+
+        // A new anchor for each selected layer, with its position moved to
+        // match, so the text stays where it is: the anchor point moves across
+        // the text's box by half its size per step.
+        setAnchor(ah, av) {
+            const s = this.sel();
+            if (!s.length) return;
+            const perKey = {};
+            for (const l of s) {
+                const v = l.values, b = Stage.box(l);   // eslint-disable-line no-undef
+                const c = (v.textCenter || [0.5, 0.5]).slice();
+                const dh = ah - (v.textAnchorH ?? 1), dv = av - (v.textAnchorV ?? 1);
+                c[0] += dh / 2 * (b.x2 - b.x1);
+                c[1] -= dv / 2 * (b.y2 - b.y1);   // textCenter's y is up, the box's down
+                perKey[l.key] = { textAnchorH: ah, textAnchorV: av, textCenter: c };
+            }
+            App.edit(null, { perKey, label: 'Quick: anchor' });
+        },
+
+        // Each section's heading shows or hides it (remembered); Alt-click
+        // shows that one alone.
+        foldable() {
+            let closed = [];
+            try { closed = JSON.parse(localStorage.getItem('ta.quickClosed') || '[]'); } catch { /* none */ }
+            const secs = [...this.box.querySelectorAll(':scope > .qsec')];
+            const save = () => {
+                const names = secs.filter((s) => s.classList.contains('qclosed')).map((s) => s.dataset.sec);
+                try { localStorage.setItem('ta.quickClosed', JSON.stringify(names)); } catch { /* per-viewer */ }
+            };
+            for (const sec of secs) {
+                const head = sec.querySelector(':scope > .qhead');
+                if (!head) continue;
+                sec.dataset.sec = head.firstChild.textContent.trim();
+                sec.classList.toggle('qclosed', closed.includes(sec.dataset.sec));
+                head.classList.add('qfold');
+                head.title = 'Show or hide ' + sec.dataset.sec + ' (Alt-click: show only this one)';
+                head.addEventListener('click', (e) => {
+                    if (e.target.closest('label, input, button')) return;
+                    if (e.altKey) for (const o of secs) o.classList.toggle('qclosed', o !== sec);
+                    else sec.classList.toggle('qclosed');
+                    save();
+                });
+            }
         },
 
         // Counter: the dialog, and a way back.
@@ -508,6 +594,12 @@
             const mode = s.length === 1 ? 'frame' : App.alignMode();
             for (const [id, x] of this.relBtns) { x.classList.toggle('on', id === mode); x.disabled = s.length === 1; }
             for (const [how, x] of this.alignBtns) x.disabled = (how === 'dh' || how === 'dv') && s.length < 3;
+            if (v) {
+                const one = (n, d) => (s.every((l) => (l.values[n] ?? d) === (v[n] ?? d)) ? (v[n] ?? d) : null);
+                const j = one('textJustify', 1), ah = one('textAnchorH', 1), av = one('textAnchorV', 1);
+                for (const [i, x] of this.justBtns) { x.classList.toggle('on', i === j); x.classList.toggle('mixed', j === null); }
+                for (const [h, w, x] of this.anchorBtns) { x.classList.toggle('on', h === ah && w === av); x.classList.toggle('mixed', ah === null || av === null); }
+            }
             this.updateSeq();
             this.updateCounter();
             if (!v) return;
@@ -611,7 +703,7 @@
         },
     };
 
-    // The right-hand column shows Quick Effects or the Inspector.
+    // The right-hand column shows Quick Apply, Effects or the Inspector.
     const Side = {
         mode: 'quick',
         init() {
@@ -627,6 +719,15 @@
             $('fxPage').classList.toggle('hidden', mode !== 'fx');
             if (mode === 'fx' && typeof Fx !== 'undefined') Fx.refresh();   // eslint-disable-line no-undef
             for (const id of ['tabs', 'mixedNote', 'groups']) $(id).classList.toggle('hidden', mode !== 'inspector');
+        },
+        // ⌘1 Quick Apply, ⌘2 Effects, ⌘3 Inspector (a page hidden in this
+        // mode -- Effects in Design -- is skipped).
+        key(n) {
+            const mode = ['quick', 'fx', 'inspector'][n - 1];
+            const b = mode && document.querySelector('#sideMode button[data-mode="' + mode + '"]');
+            if (!b || b.offsetParent === null) return false;
+            this.show(mode);
+            return true;
         },
     };
 

@@ -487,6 +487,11 @@ struct AnalysisCache {
   // it does not depend on them -- but dropped with everything else when the
   // budget evicts this instance (evict).
   std::shared_ptr<const rta::TextRaster> textRaster;
+  // The layout panel's measurement (measureLayout) when it asks for a drawing
+  // the render is not using -- another time, another size. Kept apart so a
+  // measurement never throws away what the next frame needs, and taken over by
+  // the render when it comes to want the same drawing.
+  std::shared_ptr<const rta::TextRaster> measureRaster;
 
   // The device copy and the blur tiles are not held here any more: they live in
   // the shared per-device store (cuda_compositor.h), which bounds them by what
@@ -498,6 +503,7 @@ struct AnalysisCache {
   void evict() {
     invalidate();
     textRaster.reset();
+    measureRaster.reset();
   }
 
   size_t bytes() const {
@@ -507,9 +513,10 @@ struct AnalysisCache {
       b += s->labelImage.size() * sizeof(int32_t) + s->labelToGroup.size() * sizeof(int) +
            (s->groups.size() + s->linkMembers.size()) * sizeof(rta::Group);
     }
-    if (textRaster)
-      b += (textRaster->glyphs.size() + textRaster->under.size()) * sizeof(float) +
-           textRaster->labels.size() * sizeof(int32_t);
+    for (const auto* r : {&textRaster, &measureRaster})
+      if (*r && (r != &measureRaster || measureRaster != textRaster))
+        b += ((*r)->glyphs.size() + (*r)->under.size()) * sizeof(float) +
+             (*r)->labels.size() * sizeof(int32_t);
     return b;
   }
 };
@@ -1462,8 +1469,13 @@ class TextAnimatorPlugin : public OFX::ImageEffect {
         {
           std::lock_guard<std::mutex> lock(_cache.mutex);
           const uint64_t want = rta::textRasterKey(ts, w, h);
-          if (!_cache.textRaster || _cache.textRaster->key != want) _cache.textRaster = rta::renderText(ts, w, h);
-          r = _cache.textRaster;
+          if (_cache.textRaster && _cache.textRaster->key == want) {
+            r = _cache.textRaster;
+          } else {
+            if (!_cache.measureRaster || _cache.measureRaster->key != want)
+              _cache.measureRaster = rta::renderText(ts, w, h);
+            r = _cache.measureRaster;
+          }
         }
         int x1 = r->width, y1 = r->height, x2 = -1, y2 = -1;
         const bool under = !r->under.empty();
@@ -1890,8 +1902,14 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     return;
   }
 
+  // The Text tab draws its own picture; the input is only needed under it, in
+  // Text Over Input. Not fetching it otherwise spares the host making it.
+  const bool textOn = _textEnable->getValueAtTime(args.time);
+  const bool textOver = textOn && choiceAt(_textBlend, args.time, 0, 1) == 1;
   std::unique_ptr<OFX::Image> src(
-      (_srcClip && _srcClip->isConnected()) ? _srcClip->fetchImage(args.time) : nullptr);
+      ((!textOn || textOver) && _srcClip && _srcClip->isConnected())
+          ? _srcClip->fetchImage(args.time)
+          : nullptr);
 
   const OfxRectI dstBounds = dst->getBounds();
 
@@ -1939,8 +1957,6 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
   // On, the plugin draws its own text, and that -- not the input -- is the
   // picture every later step measures and moves. The input is then only needed
   // in Text Over Input, underneath.
-  const bool textOn = _textEnable->getValueAtTime(args.time);
-  const bool textOver = textOn && choiceAt(_textBlend, args.time, 0, 1) == 1;
   const bool srcUsable = src.get() && src->getPixelDepth() == OFX::eBitDepthFloat &&
                          src->getPixelComponents() == OFX::ePixelComponentRGBA;
   if (!textOn && !srcUsable) {
@@ -1969,8 +1985,13 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
     const rta::TextSettings ts = readTextSettings(args.time);
     std::lock_guard<std::mutex> lock(_cache.mutex);
     const uint64_t want = rta::textRasterKey(ts, tw, th);
-    if (!_cache.textRaster || _cache.textRaster->key != want)
-      _cache.textRaster = rta::renderText(ts, tw, th);
+    if (!_cache.textRaster || _cache.textRaster->key != want) {
+      if (_cache.measureRaster && _cache.measureRaster->key == want)
+        _cache.textRaster = std::move(_cache.measureRaster);
+      else
+        _cache.textRaster = rta::renderText(ts, tw, th);
+    }
+    if (_cache.measureRaster && _cache.measureRaster->key == want) _cache.measureRaster.reset();
     textRaster = _cache.textRaster;
   }
 
@@ -1998,7 +2019,8 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
   // part of it that overlaps the source region and placed back by the offset.
   // The rest of the mask has no source pixels under it to move.
   std::unique_ptr<OFX::Image> mask(
-      (_maskClip && _maskClip->isConnected()) ? _maskClip->fetchImage(args.time) : nullptr);
+      (!textOn && _maskClip && _maskClip->isConnected()) ? _maskClip->fetchImage(args.time)
+                                                          : nullptr);
   // The Text tab knows its characters; a mask has nothing to add there.
   const bool useMask = !textOn && mask.get() && mask->getPixelDepth() == OFX::eBitDepthFloat &&
                        mask->getPixelComponents() == OFX::ePixelComponentRGBA;
@@ -2023,8 +2045,9 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
   std::shared_ptr<void> textUpload;  // this frame's copy of the drawn text
   if (useMetal) {
     if (textOn) {
-      if (!rta::metalUploadImage(args.pMetalCmdQ, textRaster->glyphs.data(), textRaster->width,
-                                 textRaster->height, &srcMetal, &textUpload))
+      // Read in place, not copied: the raster outlives the GPU's use of it.
+      if (!rta::metalWrapPixels(args.pMetalCmdQ, textRaster->glyphs, textRaster->width,
+                                textRaster->height, textRaster, &srcMetal, &textUpload))
         return;
     } else {
       srcMetal = makeMetalImage(src.get(), common);
@@ -2081,7 +2104,7 @@ void TextAnimatorPlugin::render(const OFX::RenderArguments& args) {
       rta::MetalImage under, input;
       std::shared_ptr<void> hold;
       if (haveUnder &&
-          !rta::metalUploadImage(args.pMetalCmdQ, textRaster->under.data(), w, h, &under, &hold))
+          !rta::metalWrapPixels(args.pMetalCmdQ, textRaster->under, w, h, textRaster, &under, &hold))
         return;
       if (haveInput) input = makeMetalImage(src.get(), inB);
       rta::metalUnderlay(dstMetal, haveUnder ? &under : nullptr,

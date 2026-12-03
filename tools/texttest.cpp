@@ -336,7 +336,7 @@ int main(int argc, char** argv) {
 
   // The picture: background, then the text, then the boxes if asked.
   std::vector<float> frame(size_t(W) * H * 4, 0.0f);
-  auto over = [&](const std::vector<float>& top) {
+  auto over = [&](const auto& top) {
     for (size_t p = 0; p < size_t(W) * H; ++p) {
       const float ia = 1.0f - top[p * 4 + 3];
       for (int c = 0; c < 4; ++c) frame[p * 4 + c] = top[p * 4 + c] + frame[p * 4 + c] * ia;
@@ -366,7 +366,7 @@ int main(int argc, char** argv) {
     for (size_t g = 0; g < seg.groups.size(); ++g)
       rta::transformTaps(rta::Stage::In, delays[g], t, anim.startTime, anim, anim.in, &xf[g * size_t(taps)]);
     std::fill(frame.begin(), frame.end(), 0.0f);
-    if (!raster->under.empty()) frame = raster->under;
+    if (!raster->under.empty()) frame.assign(raster->under.begin(), raster->under.end());
     std::vector<float> comp(size_t(W) * H * 4, 0.0f);
     rta::ImageView dst{comp.data(), W, H, std::ptrdiff_t(W) * 4};
     rta::compositeGroups(dst, srcView, seg, xf, taps, rta::RectI{0, 0, W, H});

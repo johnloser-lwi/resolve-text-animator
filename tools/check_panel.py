@@ -142,9 +142,9 @@ def main():
 
     for name, value in sorted(resets.items()):
         if name not in plugin:
-            problems.append("Quick Effects resets '%s', which the plugin does not have." % name)
+            problems.append("Quick Apply resets '%s', which the plugin does not have." % name)
         elif name in defaults and defaults[name] != value:
-            problems.append("Quick Effects resets %s to %r, but the plugin's default is %r "
+            problems.append("Quick Apply resets %s to %r, but the plugin's default is %r "
                             "(ANIM_DEFAULTS in workflow/js/quick.js)." % (name, value, defaults[name]))
 
     if engine_stale():

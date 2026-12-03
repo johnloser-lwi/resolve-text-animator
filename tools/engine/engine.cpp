@@ -88,7 +88,8 @@ const rta::Segmentation* segOf(Layer& l, rta::GroupMode m) {
   return &it->second;
 }
 
-void addBox(const std::vector<float>& px) {
+template <class Pixels>
+void addBox(const Pixels& px) {
   for (int y = 0; y < H; ++y) {
     const float* row = px.data() + size_t(y) * W * 4;
     for (int x = 0; x < W; ++x) {
@@ -102,7 +103,8 @@ void addBox(const std::vector<float>& px) {
 }
 
 // Puts `src` (premultiplied) over the page.
-void over(const std::vector<float>& src) {
+template <class Pixels>
+void over(const Pixels& src) {
   const size_t n = src.size();
   for (size_t p = 0; p < n; p += 4) {
     const float a = src[p + 3];

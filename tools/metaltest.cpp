@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
     w = 1920;
     h = 1080;
     textRaster = rta::renderText(ts, w, h);
-    src = textRaster->glyphs;
+    src.assign(textRaster->glyphs.begin(), textRaster->glyphs.end());
   } else {
     unsigned char* png = stbi_load(argv[1], &w, &h, &n, 4);
     if (!png) {
@@ -287,11 +287,12 @@ int main(int argc, char** argv) {
       }
     }
     if (textMode) {
-      // The background goes up the way the plugin sends it: a fresh upload.
+      // The background goes up the way the plugin sends it: read in place.
       rta::MetalImage underM;
       std::shared_ptr<void> hold;
       const bool haveUnder =
-          underView.valid() && rta::metalUploadImage(queue, textRaster->under.data(), w, h, &underM, &hold);
+          underView.valid() &&
+          rta::metalWrapPixels(queue, textRaster->under, w, h, textRaster, &underM, &hold);
       if (!rta::metalUnderlay(dstM, haveUnder ? &underM : nullptr, &inM, inX, inY, window, queue)) {
         std::printf("frame %2d: metalUnderlay FAILED\n", f);
         ++failures;
@@ -330,6 +331,92 @@ int main(int argc, char** argv) {
     if (bad || f < 6 || f % 6 == 0)
       std::printf("frame %2d: maxDiff=%.6f  cpuSum=%.1f gpuSum=%.1f%s  %s\n", f, maxDiff, cpuSum,
                   gpuSum, padIntact ? "" : "  WROTE OUTSIDE THE IMAGE", bad ? "MISMATCH" : "ok");
+  }
+
+  // ---- the drawn text on the GPU: read in place (metalWrapPixels), as the
+  // plugin sends it, against a fresh copy each frame (metalUploadImage), as it
+  // used to. Across a change of text and of size, and with the raster dropped
+  // before the GPU has run, which the wrap must survive.
+  if (textMode) {
+    struct Case {
+      const char* text;
+      int w, h;
+    };
+    const Case cases[] = {{"Hello world", 1920, 1080},
+                          {"Another title, rather longer", 1920, 1080},
+                          {"Hello world", 1280, 720},
+                          {"Hello world", 3840, 2160}};
+    for (const Case& c : cases) {
+      rta::TextSettings ts;
+      ts.text = c.text;
+      ts.family = rta::defaultFontFamily();
+      ts.style = "Bold";
+      ts.size = 0.12f;
+      ts.outline = ts.shadow = ts.background = true;
+      std::shared_ptr<const rta::TextRaster> r = rta::renderText(ts, c.w, c.h);
+      const size_t n = size_t(c.w) * c.h * 4;
+      std::vector<void*> bufs;
+      bool good = true, inPlace = true;
+      for (int which = 0; which < 2; ++which) {
+        const rta::PixelStore& px = which ? r->under : r->glyphs;
+        if (px.empty()) continue;
+        const std::vector<float> want(px.begin(), px.end());
+        std::vector<float> zeros(n, 0.0f);
+        void* dstB = rta::metalCreateBuffer(queue, n * sizeof(float), zeros.data());
+        const rta::MetalImage d{dstB, 0, std::ptrdiff_t(c.w) * 4, c.w, c.h};
+        rta::MetalImage img;
+        std::shared_ptr<void> hold;
+        {
+          std::shared_ptr<const rta::TextRaster> mine = r;
+          if (!rta::metalWrapPixels(queue, px, c.w, c.h, std::move(mine), &img, &hold)) good = false;
+        }
+        inPlace = inPlace && rta::metalBufferContents(img.buffer) == static_cast<const void*>(px.data());
+        if (good && !rta::metalUnderlay(d, &img, nullptr, 0, 0, rta::RectI{0, 0, c.w, c.h}, queue))
+          good = false;
+        hold.reset();  // the frame is over before the GPU has run
+        if (which == 1) r.reset();  // and then the raster goes too
+        rta::metalFinish(queue);
+        const float* got = static_cast<const float*>(rta::metalBufferContents(dstB));
+        if (std::memcmp(got, want.data(), n * sizeof(float)) != 0) good = false;
+        bufs.push_back(dstB);
+      }
+      if (!good) ++failures;
+      std::printf("wrap %-30s %4dx%-4d  %s%s\n", c.text, c.w, c.h, good ? "identical" : "MISMATCH",
+                  inPlace ? ", read in place" : ", COPIED");
+    }
+
+    // Time: the background under a frame, 200 times, each way.
+    for (const Case& c : {cases[0], cases[3]}) {
+      rta::TextSettings ts;
+      ts.text = c.text;
+      ts.family = rta::defaultFontFamily();
+      ts.style = "Bold";
+      ts.size = 0.12f;
+      ts.outline = ts.shadow = ts.background = true;
+      const std::shared_ptr<const rta::TextRaster> r = rta::renderText(ts, c.w, c.h);
+      const size_t n = size_t(c.w) * c.h * 4;
+      std::vector<float> zeros(n, 0.0f);
+      void* dstB = rta::metalCreateBuffer(queue, n * sizeof(float), zeros.data());
+      const rta::MetalImage d{dstB, 0, std::ptrdiff_t(c.w) * 4, c.w, c.h};
+      double ms[2] = {0, 0};
+      for (int way = 0; way < 2; ++way) {
+        for (int i = 0; i < 205; ++i) {
+          const auto t0 = clock::now();
+          for (const rta::PixelStore* px : {&r->glyphs, &r->under}) {
+            if (px->empty()) continue;
+            rta::MetalImage img;
+            std::shared_ptr<void> hold;
+            const bool ok = way ? rta::metalUploadImage(queue, px->data(), c.w, c.h, &img, &hold)
+                                : rta::metalWrapPixels(queue, *px, c.w, c.h, r, &img, &hold);
+            if (ok) rta::metalUnderlay(d, &img, nullptr, 0, 0, rta::RectI{0, 0, c.w, c.h}, queue);
+          }
+          rta::metalFinish(queue);
+          if (i >= 5) ms[way] += std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+        }
+      }
+      std::printf("text and background to the GPU, %dx%d: read in place %.3f ms, copied %.3f ms per frame\n",
+                  c.w, c.h, ms[0] / 200, ms[1] / 200);
+    }
   }
 
   const rta::DeviceMemoryUse mem = rta::deviceMemoryUse();
