@@ -327,13 +327,19 @@ local function make(id, existing)
     if not t then error("The layout has no node " .. tostring(existing) .. " to wire in.") end
     return t
   end
-  -- Real coordinates, beside MediaOut: AddTool at -32768, -32768 adds as from
-  -- the toolbar, splicing the node in after whatever is selected.
+  -- Add at -32768, -32768 (as from the toolbar), then move beside MediaOut.
+  -- A Drop Shadow or Shadow added at real coordinates stops the Edit page
+  -- redrawing on Inspector changes (Resolve 21.2.1, measured); moving it
+  -- afterwards is fine. -32768 splices in after the selected node on the
+  -- Fusion page, so clear the selection first; relink wires the chain.
   local x, y = 0, 0
   local fv = comp.CurrentFrame and comp.CurrentFrame.FlowView
   if fv and outs[1] then local p = fv:GetPosTable(outs[1]); if p then x, y = p[1] - 1, p[2] + 1 end end
-  local t = comp:AddTool(id, x, y)
+  if fv then pcall(function() fv:Select() end) end
+  pcall(function() comp:SetActiveTool(nil) end)
+  local t = comp:AddTool(id, -32768, -32768)
   if not t then error("Fusion could not make a " .. tostring(id) .. " node. Is that Fuse or plugin installed?") end
+  if fv then pcall(function() fv:SetPos(t, x, y) end) end
   return t
 end
 -- A change to the comp, as one Resolve undo step.
