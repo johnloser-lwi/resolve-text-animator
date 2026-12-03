@@ -165,7 +165,7 @@ return true`, { tool: toolName, pairs, font, undo, label });
 // later. One Resolve undo step.
 //
 // Text keys are a BezierSpline of Text values, as Fusion animates Text+.
-// Anything there before is replaced. Not yet tried in Resolve: if Fusion will
+// Anything there before is replaced. If Fusion will
 // not animate this input, the error says so and nothing is changed.
 function counter(comp, toolName, keys, settings) {
     return runLua(comp, FIND + `
@@ -177,8 +177,31 @@ local ok, err = pcall(function()
   local inp = t.textString
   if inp:GetConnectedOutput() ~= nil then inp:ConnectTo(nil) end
   t:AddModifier("textString", "BezierSpline")
-  if inp:GetConnectedOutput() == nil then error("Fusion would not animate this title's Text (is the plugin up to date?)") end
+  local out = inp:GetConnectedOutput()
+  if out == nil then error("Fusion would not animate this title's Text (is the plugin up to date?)") end
   for _, k in ipairs(ARGS.keys) do t:SetInput("textString", k[2], k[1]) end
+  -- Animating also keys the Text where the comp's time is, holding the text
+  -- from before (on an edit, the old count's number there): the count would
+  -- jump back to it. Only the counter's own keys may stay. DeleteKeyFrames
+  -- takes one time (a start and end pair spares a key on the end); a key
+  -- that will not go takes the count's text at its time instead.
+  local sp = out:GetTool()
+  pcall(function()
+    local mine = {}
+    for _, k in ipairs(ARGS.keys) do mine[k[1]] = true end
+    local stray = {}
+    for time in pairs(sp:GetKeyFrames() or {}) do
+      if type(time) == "number" and not mine[time] then stray[#stray + 1] = time end
+    end
+    for _, time in ipairs(stray) do
+      pcall(function() sp:DeleteKeyFrames(time) end)
+      if (sp:GetKeyFrames() or {})[time] ~= nil then
+        local v = ARGS.keys[1][2]
+        for _, k in ipairs(ARGS.keys) do if k[1] <= time then v = k[2] end end
+        t:SetInput("textString", v, time)
+      end
+    end
+  end)
   t:SetData("taCounter", ARGS.settings)
 end)
 if not ok then
