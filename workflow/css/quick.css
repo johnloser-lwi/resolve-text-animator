@@ -84,6 +84,7 @@ button.mixed { border-style: dashed !important; }
 #fxPage { overflow-y: auto; flex: 1; padding: 8px 12px 30px; display: flex; flex-direction: column; gap: 10px; }
 .fxhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fxhead #fxApplied { font-size: 11px; }
+.fxhead #fxToWhole { flex: none; white-space: nowrap; font-size: 11px; padding: 3px 8px; }
 .fxbrowse { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px; text-align: left; border-radius: 6px; }
 .fxbrowsethumb { width: 80px; height: 45px; flex: none; border-radius: 3px; background: #000 center / cover no-repeat; }
 .fxbrowsethumb.empty { background: #151517; }

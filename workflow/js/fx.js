@@ -42,7 +42,8 @@ const Fx = {
         this.box.innerHTML = `
             <div class="qseg fxscope only-fusion" title="On the Fusion page: an effect per selected layer, or one on the whole layout after its merge (once, on the merged picture: lighter than one per layer)">
               <button data-scope="layers">Selected Layers</button><button data-scope="whole">Whole Layout</button></div>
-            <div class="fxhead"><div id="fxApplied" class="dim"></div></div>
+            <div class="fxhead"><div id="fxApplied" class="dim"></div>
+              <button id="fxToWhole" class="only-fusion" title="Put the selected layers\' effect on the whole layout instead: once, after the merge (lighter than one per layer), and off these layers">Move to Whole Layout</button></div>
             <div class="fxsec">
               <div class="fxsechead"><span class="qhead">Stack</span>
                 <span><button id="fxAdd" title="Add a Fusion node at the end of the selected titles' effect">+ Add Node</button>
@@ -65,6 +66,7 @@ const Fx = {
             };
         }
         $('fxRemove').onclick = () => this.apply(null);
+        $('fxToWhole').onclick = () => this.toWhole();
         $('fxBrowse').onclick = () => this.browse();
         $('fxAdd').onclick = () => this.pickNode();
         $('fxKeep').onclick = () => this.keep();
@@ -199,6 +201,15 @@ const Fx = {
         if (more.children.length > 1) panel.append(more);
     },
 
+    // A node's settings changed by hand: the effect is no longer the template
+    // it came from (the main process renames it the same way, lib/ta.js).
+    edited(name) { return !name || name === 'Custom' ? 'Custom' : / \(edited\)$/.test(name) ? name : name + ' (edited)'; },
+    markEdited() {
+        if (this.whole()) this.wholeLabel = this.edited(this.wholeLabel);
+        else for (const l of this.targets()) if (l.values.effect) l.values.effect = this.edited(l.values.effect);
+        this.update();
+    },
+
     // Writes to every selected title with this node: one undo step from
     // press to release (begin / none / end), one write in flight, the latest
     // value wins; the panel's Undo gets the values from before.
@@ -223,6 +234,7 @@ const Fx = {
                 const after = {};
                 for (const k of Object.keys(w.before || {})) after[k] = values;
                 App.recordNode({ node: n.name, label: n.label + ': ' + label, before: w.before || {}, after });
+                this.markEdited();
                 w.begun = false;
                 w.asked = false;
                 w.last = null;
@@ -433,6 +445,11 @@ const Fx = {
 
     update() {
         const s = this.targets();
+        if ($('fxToWhole')) {
+            const fxd = s.filter((l) => l.values.effect);
+            $('fxToWhole').classList.toggle('hidden', this.whole());
+            $('fxToWhole').disabled = this.whole() || !fxd.length || this.busy;
+        }
         if (this.whole() && $('fxApplied')) {
             $('fxApplied').textContent = !s.length ? 'No layout to give an effect' : 'The whole layout: ' + (this.wholeLabel ? (this.wholeLabel === 'Custom' ? 'its own stack' : this.wholeLabel) : 'no effect') + ' (after the merge, once)';
             $('fxRemove').disabled = !s.length || !this.wholeLabel || this.busy;
@@ -522,6 +539,40 @@ const Fx = {
         try {
             await App.call('applyEffect', { keys: s.map((l) => l.key), name, previewFrame: this.previewFrame(s[0]) });
             App.status(name ? '"' + name + '" is on ' + s.length + ' title' + (s.length > 1 ? 's' : '') : 'Effect removed');
+        } catch (e) { App.status(e.message, true); }
+        this.busy = false;
+        this.open = null;
+        await App.reload();
+        await this.load();
+    },
+
+    // Move to Whole Layout: the selected layers' effect, once on the layout
+    // after its merge instead (main.js effectToWhole). The layers carrying
+    // it must be of one layout and carry the same effect.
+    async toWhole() {
+        const s = App.selectedLayers().filter((l) => l.values.effect);
+        if (!s.length || this.busy || App.page !== 'fusion') return;
+        const names = [...new Set(s.map((l) => l.values.effect))];
+        if (names.length > 1) { App.status('The selected layers have different effects: select the ones with the effect to move', true); return; }
+        // (On the Fusion page a layer's uid is its own key: the clip is the key's first part.)
+        const layout = (l) => l.key.split('#')[0] + '|' + (l.group || '');
+        if (new Set(s.map(layout)).size > 1) { App.status('Select layers of one layout', true); return; }
+        const shown = (n) => (n === 'Custom' ? 'its own stack' : '"' + n + '"');
+        let was = '';
+        try { was = await App.call('effectLabel', { key: s[0].key + '#whole' }); } catch { /* none */ }
+        if (was) {
+            const ok = await App.dialog('The whole layout already has ' + shown(was) + '. Replace it with ' + shown(names[0]) + '?', { kind: 'list', items: ['Replace'], value: 'Replace' });
+            if (!ok) return;
+        }
+        this.busy = true;
+        this.update();
+        try {
+            await App.call('effectToWhole', { keys: s.map((l) => l.key) });
+            const left = App.layers.filter((l) => layout(l) === layout(s[0]) && l.values.effect && !s.includes(l)).length;
+            App.status('The whole layout has ' + shown(names[0]) + ' now, once after the merge; taken off ' + s.length + ' layer' + (s.length > 1 ? 's' : '')
+                + (left ? ' (' + left + ' other layer' + (left > 1 ? 's' : '') + ' still carr' + (left > 1 ? 'y' : 'ies') + ' an effect of ' + (left > 1 ? 'their' : 'its') + ' own)' : ''));
+            this.scope = 'whole';
+            try { localStorage.setItem('ta.fxScope', 'whole'); } catch { /* per-viewer */ }
         } catch (e) { App.status(e.message, true); }
         this.busy = false;
         this.open = null;

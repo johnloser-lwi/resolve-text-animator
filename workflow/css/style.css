@@ -27,6 +27,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .menu.open .mbtn { border-color: var(--accent); color: var(--text); }
 .mlist { display: none; position: absolute; top: calc(100% + 4px); left: 0; min-width: 200px; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px; z-index: 20; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
 .menu.open .mlist { display: flex; }
+.mlist.flip { left: auto; right: 0; }   /* a menu near the window's right edge opens leftwards */
 .mlist button { text-align: left; border: none; background: transparent; padding: 5px 10px; border-radius: 4px; white-space: nowrap; }
 .mlist button:hover:not(:disabled) { background: #2c3a57; }
 .mlist button:disabled { opacity: .4; cursor: default; }

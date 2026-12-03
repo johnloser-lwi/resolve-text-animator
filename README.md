@@ -658,6 +658,10 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
     template to put it on the selected titles (it replaces their stack),
     hover for its preview, x to delete it (Undo on the spot); *Remove
     Effect* clears the stack. *+ Text* and *Duplicate* carry the effect over.
+  - A title says which template it carries. Changing it by hand (a
+    control, bypass, adding, moving or removing a node) makes it
+    *<template> (edited)*: no longer that template, so the template browser
+    stops showing it as on. A stack built from nothing is *Custom*.
   Nodes are added, rewired and removed in the live comp, one small step at
   a time (`lib/ta.js`, `effects`), each a single Resolve undo step; the
   title's group is never touched. (Importing an edited copy of a title's
@@ -883,6 +887,12 @@ only there, and each page keeps its own Undo.
   merge, on the merged picture once: lighter than the same effect on every
   layer. Templates, Save as Template, bypass, reordering and every control
   work on both.
+  *Move to Whole Layout* (Selected Layers) takes the selected layers' effect
+  off them and puts it on the whole layout instead, nodes and settings as
+  the first selected layer has them; the layers must be of one layout and
+  carry the same effect, and an effect already on the whole layout is
+  replaced (the panel asks first). Handy after Convert to Layout, which
+  copies each title's effect onto its layer.
 - Adding or removing layers rebuilds the group (Fusion scripting cannot put a
   node into an existing group): the panel saves it, edits the text, and builds
   it again where it was from that file, its links, order and ranges put back
@@ -912,8 +922,17 @@ edited best there. A clip with another clip above it at the playhead cannot
 be shown by a script (the Fusion page shows the top one): the panel says
 so, and the clip is picked in the Fusion page's own clip strip.
 
+**Convert to Layout** (Layout menu, Edit page) turns the selected titles
+into one layout clip, for working on them on the Fusion page: a layer each,
+with the same look, animation, timing and effects, the higher track on top.
+The clip spans the titles and goes on a free track from the lowest one up,
+without rippling; the titles are turned off, not deleted (turn them back on,
+or delete them, once the layout is right), and Resolve goes to the Fusion
+page with the new clip. A title that counts (a counter) is left as it is:
+remove its counter first.
+
 While the panel works on Resolve (an effect going on, a hop to the Fusion
-page, a split, a layout being placed) the whole window locks and says what
+page, a split, a layout being placed, titles being converted to one) the whole window locks and says what
 it is doing; Unlock anyway shows after 45 s, in case it is stuck.
 
 How it talks to Resolve, for whoever changes it: the Workflow Integration

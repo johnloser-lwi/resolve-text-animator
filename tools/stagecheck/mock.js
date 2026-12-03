@@ -3,6 +3,8 @@
 // with the browser's own text, boxes measured from that drawing.
 (function () {
     const W = 1920, H = 1080;
+    // An effect changed by hand (lib/ta.js edited): "<template> (edited)", else Custom.
+    const mockEdited = (n) => (!n || n === 'Custom' ? 'Custom' : / \(edited\)$/.test(n) ? n : n + ' (edited)');
     const base = { textFont: 0, textStyle: 0, fontFamily: 'Helvetica Neue', fontStyle: 'Bold', textColorRed: 1, textColorGreen: 1, textColorBlue: 1, textColorAlpha: 1,
         textEnable: 1, sequence: "", counter: false, textTracking: 0, textLineSpacing: 1, textParagraphSpacing: 0, textAnchorH: 1, textAnchorV: 1, textJustify: 1, textWrap: 0, textStyles: '', enableIn: 1, groupMode: 1, animation: 1,
         startTime: 0, duration: 12, stagger: 2, easing: 2, springBounce: 0.25, easeX1: 0.25, easeY1: 0.1, easeX2: 0.25, easeY2: 1, enableOut: 0, linkOut: 1 };
@@ -123,7 +125,7 @@
                 } else if (op.remove) { const i = ch.findIndex((c) => c.name === op.remove); if (i >= 0) ch.splice(i, 1); }
                 else if (op.move) { const i = ch.findIndex((c) => c.name === op.move); if (i >= 0) { const [c] = ch.splice(i, 1); ch.splice(op.to, 0, c); } }
                 else if (op.bypass) { const c = ch.find((x) => x.name === op.bypass); if (c) c.bypass = op.on; }
-                const l = store.find((x) => x.uid === uid); if (l) l.values.effect = ch.length ? 'Custom' : '';
+                const l = store.find((x) => x.uid === uid); if (l) l.values.effect = ch.length ? mockEdited(l.values.effect) : '';
             }
             window.mockChainOps = (window.mockChainOps || []).concat([op]);
             return keys;
@@ -149,7 +151,11 @@
         },
         nodeWrite: async ({ keys, node, values, undo }) => {
             window.mockNodeWrites = (window.mockNodeWrites || []).concat([{ keys, node, values, undo }]);
-            for (const key of keys) { const c = (window.mockChains[key.split('#')[0]] || []).find((x) => x.name === node); if (c) Object.assign(c.values, values); }
+            for (const key of keys) {
+                const c = (window.mockChains[key.split('#')[0]] || []).find((x) => x.name === node);
+                if (c) Object.assign(c.values, values);
+                const l = store.find((x) => x.key === key); if (c && l && (undo === 'both' || undo === 'end')) l.values.effect = mockEdited(l.values.effect);
+            }
             return keys;
         },
         nodeTypes: async () => window.mockTypes,
@@ -170,6 +176,14 @@
                 const l = store.find((x) => x.uid === uid); if (l) l.values.effect = name || '';
             }
             return keys;
+        },
+        effectLabel: async ({ key }) => (key.endsWith('#whole') ? window.mockWhole || '' : ''),
+        effectToWhole: async ({ keys }) => {
+            await new Promise((r) => setTimeout(r, window.mockSlow || 0));
+            const l0 = store.find((x) => x.key === keys[0]);
+            window.mockWhole = (l0 && l0.values.effect) || 'Custom';
+            for (const k of keys) { const l = store.find((x) => x.key === k); if (l) { l.values.effect = ''; window.mockChains[l.uid] = []; } }
+            return { label: window.mockWhole };
         },
         copyEffect: async ({ from, to }) => {
             const a = from.split('#')[0], b = to.split('#')[0];
@@ -237,6 +251,7 @@
             }) };
         },
         page: async () => window.mockPage || 'edit',
+        convertToLayout: async ({ specs }) => { await new Promise((r) => setTimeout(r, 1500)); window.mockConverted = specs; return { layers: specs.map((t, i) => ({ key: 'L#TAL_' + (i + 1), uid: 'L#TAL_' + (i + 1), fusion: true, group: 'TextAnimatorLayout', track: 400 + i, start: t.start, end: t.end, values: t.values })), lost: [] }; },
         openEdit: async () => { window.mockPage = 'edit'; return true; },
         openFusion: async () => { await new Promise((r) => setTimeout(r, 800)); window.mockPage = 'fusion'; return { shown: true }; },
         fusionClipId: async () => null,

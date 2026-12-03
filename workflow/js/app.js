@@ -33,10 +33,10 @@ const App = {
     // SLOW lock on their own; so does main's Fusion-page visit (lockPage).
     lockDepth: 0,
     SLOW: {
-        applyEffect: 'Putting the effect on', copyEffect: 'Copying the effect', chainEdit: 'Changing the effect stack',
+        applyEffect: 'Putting the effect on', copyEffect: 'Copying the effect', effectToWhole: 'Moving the effect to the whole layout', chainEdit: 'Changing the effect stack',
         placeLayout: 'Placing the layout', placeDesign: 'Placing the design', counter: 'Making the counter',
         uncounter: 'Removing the counter', saveLayout: 'Saving the layout', templateFrom: 'Saving the template',
-        effectPreview: 'Making a preview', fusionCreate: 'Creating the layout', openFusion: 'Opening the layout on the Fusion page', openEdit: 'Going back to the Edit page',
+        effectPreview: 'Making a preview', fusionCreate: 'Creating the layout', openFusion: 'Opening the layout on the Fusion page', openEdit: 'Going back to the Edit page', convertToLayout: 'Converting the titles to a layout',
     },
     async work(title, fn) {
         this.lockOn(title);

@@ -78,8 +78,11 @@ for _, n in ipairs(ARGS.inputs) do
 end
 local fonts = __options(t, "textFont")
 local styles = __options(t, "textStyle")
-r.fontFamily = fonts[(r.textFont or 0) + 1] or ""
-r.fontStyle = styles[(r.textStyle or 0) + 1] or ""
+-- The stored names win, as in the plugin (textFamily): a menu position can
+-- be stale (another machine's list of fonts) while the name is what renders.
+local function named(id) local ok, x = pcall(function() return t:GetInput(id) end); return ok and type(x) == "string" and x ~= "" and x or nil end
+r.fontFamily = named("textFontName") or fonts[(r.textFont or 0) + 1] or ""
+r.fontStyle = named("textStyleName") or styles[(r.textStyle or 0) + 1] or ""
 -- The effect inside the title's group, if any (effects.js).
 -- (A layer of a Fusion layout keeps it on its own node.)
 local inLayout = t.ParentTool and string.sub(t.ParentTool.Name, 1, 18) == "TextAnimatorLayout"
@@ -314,6 +317,14 @@ local function relink(list)
   sinkSet(prev)
 end
 local function label(l) if layer then ta:SetData("taPost", l) elseif group then group:SetData("taPost", l) end end
+-- Changed by hand: a template's name gets " (edited)" (it is no longer that
+-- template, but says where it came from); no name is "Custom".
+local function edited()
+  local cur = (layer and ta:GetData("taPost")) or (not layer and group and group:GetData("taPost")) or ""
+  if cur == "" then return "Custom" end
+  if cur == "Custom" or string.sub(cur, -9) == " (edited)" then return cur end
+  return cur .. " (edited)"
+end
 local made_by_panel = layer or whole   -- nodes the panel makes and deletes
 local function named(t, want)
   if comp:FindTool(want) == nil then t:SetAttrs({ TOOLS_Name = want }) end
@@ -403,7 +414,7 @@ elseif op == "add" then
     if not made_by_panel then named(t, fresh(ARGS.base)) end
     list[#list + 1] = t
     relink(list)
-    label("Custom")
+    label(edited())
     return t.Name
   end)
 
@@ -415,7 +426,7 @@ elseif op == "remove" then
     relink(keep)
     -- A layout's node goes when the panel rebuilds the group.
     if not made_by_panel then t:Delete() end
-    label(#keep > 0 and "Custom" or nil)
+    label(#keep > 0 and edited() or nil)
     return true
   end)
 
@@ -425,7 +436,7 @@ elseif op == "relinkChain" then
     local list = {}
     for _, n in ipairs(ARGS.names or {}) do local t = comp:FindTool(n); if t then list[#list + 1] = t end end
     relink(list)
-    label(#list > 0 and (ARGS.label or "Custom") or nil)
+    label(#list > 0 and (ARGS.label or edited()) or nil)
     return true
   end)
 
@@ -447,19 +458,26 @@ elseif op == "move" then
     local at = math.max(1, math.min(#keep + 1, (ARGS.to or 0) + 1))
     table.insert(keep, at, t)
     relink(keep)
-    label("Custom")
+    label(edited())
     return true
   end)
 
 elseif op == "bypass" then
   return change("Bypass effect node", function()
     find(ARGS.name):SetAttrs({ TOOLB_PassThrough = ARGS.on and true or false })
+    label(edited())
     return true
   end)
 
 elseif op == "label" then
   label(ARGS.label)
   return true
+
+elseif op == "edited" then
+  -- A node's settings changed by hand (main.js nodeWrite).
+  local l = edited()
+  label(l)
+  return l
 
 elseif op == "set" then
   -- A whole effect (a template's nodes) in place of what is there; no nodes

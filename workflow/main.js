@@ -531,13 +531,65 @@ handle('applyEffect', async ({ keys, name, previewFrame }) => {
 
 // The effect of one title onto another, node for node (for + Text and
 // Duplicate), under the same name.
-handle('copyEffect', async ({ from, to }) => {
+async function copyEffect(from, to) {
     const [uid, tool] = from.split('#');
     const text = await timeline.compText(uid);
     const t = effectsLib.templateFrom(text, tool);
     await fx(to, Object.assign({ op: 'set', label: effectsLib.effectOf(text, tool) || 'Custom' }, effectsLib.templateNodes(t.text, t.headInput)));
+}
+// Move to Whole Layout (Fusion page): the selected layers' effect goes on
+// the whole layout once, after its merge, and comes off those layers (one
+// effect on the merged picture is lighter than one per layer). keys: layers
+// of one layout; the first one's nodes and settings are the ones kept. The
+// whole layout's own effect, if any, is replaced.
+handle('effectToWhole', async ({ keys }) => {
+    if (!keys || !keys.length) throw new Error('Select the layers whose effect goes on the whole layout.');
+    const [uid, tool] = keys[0].split('#');
+    if (keys.some((k) => k.split('#')[0] !== uid)) throw new Error('Select layers of one layout.');
+    const { label } = await ta.effects(await timeline.comp(uid), tool, { op: 'read' });
+    const t = effectsLib.templateFrom(await timeline.compText(uid), tool);
+    await fx(uid + '#' + tool + '#whole', Object.assign({ op: 'set', label: label || 'Custom' }, effectsLib.templateNodes(t.text, t.headInput)));
+    for (const k of keys) await fx(k, { op: 'set', label: null, nodes: [] });
+    await refresh();
+    return { label: label || 'Custom' };
+});
+
+handle('copyEffect', async ({ from, to }) => {
+    await copyEffect(from, to);
     await refresh();
     return true;
+});
+
+// Convert to Layout: the selected titles become one layout clip, a layer
+// each, with their look, animation, timing and effect; the clip spans them
+// all, on the lowest free track from the lowest title's. Layers stack as
+// the titles did (a higher track on top). The titles are turned off, not
+// deleted, so the edit can go back. specs: [{ uid, key, start, end, track,
+// values, effect }]. Returns the layout's layers for the Edit page.
+handle('convertToLayout', async ({ specs }) => {
+    if (!specs || !specs.length) throw new Error('Select the titles to convert.');
+    const list = [...specs].sort((a, b) => a.track - b.track || a.start - b.start);
+    const start = Math.min(...list.map((t) => t.start)), end = Math.max(...list.map((t) => t.end));
+    const first = list[0];
+    const made = await timeline.addLayoutClip(start, end - start, first.track, first.values, DATA_DIR);
+    const clip = String(made[0].uid).split('#')[0];
+    const keys = [made[0].uid];
+    await timeline.fusionRanges([{ uid: made[0].uid, start: first.start, end: first.end }], 'Text Animator Layout: convert');
+    if (list.length > 1) {
+        const more = await timeline.fusionAdd(clip, list.slice(1).map((t) => ({ start: t.start, end: t.end, values: t.values })), DATA_DIR);
+        keys.push(...more.map((l) => l.uid));
+    }
+    // The titles off first: then none sits above the layout when effects
+    // take it to the Fusion page.
+    for (const t of list) { try { await timeline.setEnabled(t.uid, false); } catch (e) { log('convert: could not turn off', t.uid, String(e)); } }
+    const lost = [];
+    for (const [i, t] of list.entries()) {
+        if (!t.effect || !keys[i]) continue;
+        try { await copyEffect(t.key, keys[i]); } catch (e) { lost.push((t.values.textString || 'a title') + ': ' + e.message); }
+    }
+    if (lost.length) log('convert: effects not carried', lost.join('; '));
+    await refresh();
+    return { layers: await timeline.editLayoutLayers(clip), lost };
 });
 
 // --- The effect stack: nodes added, removed, reordered and adjusted one by
@@ -608,8 +660,16 @@ handle('nodeWrite', async ({ keys, node, values, undo, label }) => {
             if (await ta.nodeWrite(comp, node, values, m, label)) done.push(key);
         }, log);
     }
-    // The last write of a drag (or a single edit): show it in Resolve's viewer.
-    if (done.length && undo !== 'begin' && undo !== 'none') await refresh();
+    // The last write of a drag (or a single edit): the effect is no longer
+    // the template it came from (ta.effects 'edited'), and Resolve's viewer
+    // shows it.
+    if (done.length && undo !== 'begin' && undo !== 'none') {
+        for (const key of done) {
+            const [u, tool, scope] = key.split('#');
+            try { await ta.effects(await timeline.comp(u), tool, { op: 'edited', whole: scope === 'whole' }); } catch (e) { log('effect label', String(e)); }
+        }
+        await refresh();
+    }
     return done;
 });
 

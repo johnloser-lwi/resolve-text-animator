@@ -186,6 +186,24 @@ async function openInFusion(l) {
     } catch (e) { App.status(e.message, true); }
 }
 
+// Convert to Layout: the selected titles into one layout clip, a layer
+// each (main.js convertToLayout), then on to the Fusion page with it. The
+// titles are turned off, not deleted.
+async function convertToLayout() {
+    if (App.page !== 'edit' || App.design) { App.status('Convert to Layout works on the Edit page', true); return; }
+    const sel = App.selectedLayers();
+    const titles = sel.filter((l) => !l.fusion);
+    if (!titles.length) { App.status(sel.length ? 'Those are already in a layout' : 'Select the titles to convert', true); return; }
+    if (titles.some((l) => l.values.counter)) { App.status('A selected title counts: Remove its counter before converting it', true); return; }
+    const specs = titles.map((l) => ({ uid: l.uid, key: l.key, start: l.start, end: l.end, track: l.track, values: App.copyValues(l), effect: l.values.effect || '' }));
+    let r;
+    try { r = await App.call('convertToLayout', { specs }); } catch (e) { App.status('Convert to Layout: ' + e.message, true); return; }
+    const n = r.layers.length;
+    await openInFusion(r.layers[0]);
+    App.status('Converted ' + titles.length + ' title' + (titles.length > 1 ? 's' : '') + ' to a layout of ' + n + ' layer' + (n > 1 ? 's' : '') + '; the titles are turned off on the Edit page'
+        + (r.lost.length ? '. Not carried: ' + r.lost.join('; ') : ''), r.lost.length > 0);
+}
+
 // Back to Edit: Resolve's Edit page, with the layout's clip loaded there.
 async function backToEdit() {
     const clip = App.layout && App.layout.clip ? App.layout.clip.uid : null;
@@ -504,7 +522,12 @@ async function setLayoutOnly(on) {
 function initMenus() {
     const menus = [...document.querySelectorAll('.menu')];
     const close = () => { for (const m of menus) m.classList.remove('open'); };
-    const open = (m) => { close(); menuNeeds(); m.classList.add('open'); };
+    const open = (m) => {
+        close(); menuNeeds(); m.classList.add('open');
+        const list = m.querySelector('.mlist');
+        list.classList.remove('flip');
+        if (list.getBoundingClientRect().right > window.innerWidth - 4) list.classList.add('flip');
+    };
     for (const m of menus) {
         m.querySelector('.mbtn').onclick = (e) => { e.stopPropagation(); if (m.classList.contains('open')) close(); else open(m); };
         m.onmouseenter = () => { if (!m.classList.contains('open') && menus.some((x) => x.classList.contains('open'))) open(m); };
@@ -609,6 +632,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     };
     $('openFusion').onclick = () => openInFusion(layoutPicked());
     $('backEdit').onclick = () => backToEdit();
+    $('convertLayout').onclick = () => App.work('Converting the titles to a layout', convertToLayout);
     App.on('selection', openFusionNeeds);
     App.on('layers', openFusionNeeds);
     App.on('page', openFusionNeeds);
