@@ -108,9 +108,10 @@ std::vector<CharStyle> decodeStyles(const std::string& encoded, size_t count);
 std::string encodeStyles(const std::vector<CharStyle>& styles);
 
 // The same styling after the text was edited from `before` to `after`.
-// Characters kept on either side of the edit keep theirs; typing inside a
-// styled run carries the run's style, as an editor does; deleted characters
-// take theirs with them.
+// Characters kept on either side of the edit keep theirs; typing over
+// characters gives the new ones the first replaced character's style; typing
+// inside a styled run carries the run's style, as an editor does; deleted
+// characters take theirs with them.
 std::vector<CharStyle> remapStyles(const std::string& before, const std::string& after,
                                    const std::vector<CharStyle>& styles);
 

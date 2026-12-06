@@ -51,7 +51,28 @@
         return per;
     }
 
-    const api = { parse, serialise, apply, FIELDS };
+    // A character's styling as CSS, roughly, for the panel to show it in its
+    // own type: { property: value }, {} for none.
+    function css(f) {
+        const o = {};
+        if (!f) return o;
+        if (f.color) {
+            const c = f.color.split(' ').map(Number);
+            o.color = 'rgb(' + c.slice(0, 3).map((x) => Math.round(Math.max(0, Math.min(1, x || 0)) * 255)).join(',') + ')';
+        }
+        if (+f.size > 0) o.fontSize = Math.max(0.4, Math.min(2.5, +f.size)) + 'em';
+        if (f.font) o.fontFamily = JSON.stringify(f.font) + ', inherit';
+        if (f.style) {
+            if (/bold|black|heavy|semi|demi|extra|ultra/i.test(f.style)) o.fontWeight = /semi|demi/i.test(f.style) ? '600' : '700';
+            if (/light|thin|hairline/i.test(f.style)) o.fontWeight = '300';
+            if (/italic|oblique/i.test(f.style)) o.fontStyle = 'italic';
+        }
+        if (+f.track) o.letterSpacing = Math.max(-0.5, Math.min(2, +f.track)) + 'em';
+        if (+f.base) { o.position = 'relative'; o.top = (-Math.max(-1, Math.min(1, +f.base))) + 'em'; }
+        return o;
+    }
+
+    const api = { parse, serialise, apply, css, FIELDS };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.TA_STYLES = api;
 })(this);

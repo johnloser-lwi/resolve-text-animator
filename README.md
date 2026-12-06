@@ -559,8 +559,36 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   snapping -- see Snapping below); arrow keys
   nudge a pixel, Shift ten. Double-click a text (or press Enter with one
   selected) to edit it right there: Enter keeps it, Shift+Enter is a new
-  line, Esc drops it; the bar over it picks its font and weight. Double-click
-  empty space for a new text there (in time, where + Text puts one). Drag a corner handle to scale the selection, text
+  line, Esc drops the typing; the bar over it picks its font and weight.
+  The box shows each character with its own styling. Select part of the
+  text and the bar turns to that part's character styling -- font, style,
+  size (a slider and a number in the text's own Size units, ↺ back to the
+  text's size), colour, tracking, baseline, ✕ to clear -- each change written as
+  you make it (only the fields you change), with the picked characters lit
+  while you work in the bar. A change goes to the title it was started on,
+  whatever is selected by the time it ends, and while a colour picker is
+  open the first click anywhere else only closes it (it selects nothing,
+  and the text stays in editing). Double-click
+  empty space for a new text there (in time, where + Text puts one). A
+  selected title has a purple grip on its left and right sides; one that
+  wraps also shows its Wrap Width as a column with dashed purple sides
+  (placed by its anchor). Drag a side grip to set the wrap width there:
+  the side opposite stays put (the position moves to keep it), and Alt
+  moves both sides about the middle; Alt-click a grip (or No wrap on the
+  selection bar) turns wrapping off. A side inside the text (a word longer
+  than the wrap) takes only its grip, so the rest of the text still moves
+  it. Over whatever is selected sits the selection bar, so the common
+  changes need no trip to the side: align (one layer with the frame;
+  several with each other, the frame or as a group) and distribute (three
+  or more), font and style, size (drag Aa sideways, Shift for finer, or
+  type it), colour, justify (one button: click for the next), Aa ✕ to
+  clear the character styling of every selected title (shown when there
+  is some), the
+  entrance's look (or None) and speed, and the exit, written to every
+  selected layer. ⋯ adds a row for how the entrance moves: by, direction,
+  distance, Fade / Scale / Blur and easing. The bar stays inside the frame,
+  folding onto more rows when it is narrow; it hides while text is edited,
+  dragged or played, and the Bar switch over the stage turns it off. Drag a corner handle to scale the selection, text
   size and spacing together, from the opposite corner (Alt: from the centre);
   its edges snap to the other layers' borders and centres, the frame's centre
   and the safe areas, and to 100% (Cmd scales freely). The align buttons
@@ -612,8 +640,10 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
     *Keep my other settings* to change only what the look sets.
   - *In* and *Out*: animate by Char / Word / Line / Para / All (Para greyed out for a title that reads an input instead of its own text), a pad for the
     direction (the centre: no movement), Scale and Blur, Distance, Speed and
-    four easings, with Curve… opening the full curve editor. The exit can be
-    Off, Reverse (back the way it came), Continue (on through) or Own.
+    four easings, with Curve… opening the full curve editor. The entrance
+    can be switched On or Off (off, the text is there from the first frame).
+    The exit can be Off, Reverse (back the way it came), Continue (on
+    through) or Own.
   - *Counter*: a number in the text that counts, with text around it.
     *Counter…* asks for the text with `#` where the number goes (`$#M`,
     `Up #%`, `# subscribers`), From and To, decimals and the thousands
@@ -640,7 +670,16 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
     playhead has to be past the last cue, inside the clip). With several
     layers selected, each gets its own next element. It writes the Order
     tab's Sequence control, so Sequence By Clicking and the text field see
-    the same cues.
+    the same cues. *Sequencer: click the text* is the plugin's Sequence By
+    Clicking on the panel's stage, for as long as you want it: each element
+    of the selected titles gets a box and its number in the reveal, and a
+    click on one starts it at the playhead (a cued one is drawn in yellow
+    with its frame). Click a cued element at another frame to move its cue,
+    on its own frame to take it off; a click that would put elements out of
+    order is refused and the reason shown. Nothing is dragged while it is
+    on. Esc, the button again, or leaving Quick Apply turns it off. The
+    boxes come from the preview engine, so a title that reads its input's
+    pixels has none.
   Every button sets ordinary Text Animator controls, so the Inspector shows
   what changed. Fade off makes each unit pop on fully opaque (Typewriter uses
   that).
@@ -678,7 +717,11 @@ Resolve Studio; Workflow Integrations are a Studio feature). `install.sh` and
   or type `#FFC83D`, `FFC83D` or `#FC3` (`#RRGGBBAA` sets the opacity too).
   *Character Styling* styles a run of characters: drag
   across them in its preview, then set size, colour, font, style, tracking or
-  baseline.
+  baseline. Size is absolute, on a slider and a number in the same units as
+  the text's Size (the plugin keeps it as a multiple of that, so the panel
+  converts); ↺ puts the characters back to the text's size. Each change applies as you make it, to the fields you changed
+  (the picked characters keep the rest of their own styling), and the
+  preview shows every character roughly as styled.
 - **The curve editor** (Easing, on Anim In and Anim Out) draws the stage's
   easing with the plugin's own maths, with a dot where each frame lands, the
   speed, and a strip that plays the motion at the layer's duration. Pick a

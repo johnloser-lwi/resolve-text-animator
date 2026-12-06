@@ -87,6 +87,19 @@ body[data-design="yes"] #design { background: var(--accent); border-color: var(-
 .inlineEdit { position: absolute; z-index: 3; background: rgba(12,12,14,.92); color: #fff; border: 1.5px solid var(--accent); border-radius: 4px; padding: 5px 8px; line-height: 1.3; resize: none; overflow: hidden; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 .fontBar { position: absolute; z-index: 4; display: flex; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 .fontBar select { max-width: 170px; }
+.inlineEdit { white-space: pre-wrap; overflow-wrap: break-word; outline: none; cursor: text; }
+.inlineEdit span.csel { background: rgba(61,126,255,.45); }
+.fontBar .lgrp { display: flex; gap: 4px; }
+.fontBar .cgrp { display: none; gap: 4px; align-items: center; }
+.fontBar.chars .lgrp { display: none; }
+.fontBar.chars .cgrp { display: flex; }
+.fontBar .cgrp select { max-width: 130px; }
+.fontBar .ccount { color: var(--accent); font-size: 11px; padding: 0 4px; white-space: nowrap; }
+.fontBar .cstyle { width: 74px; }
+.fontBar .cnum { display: flex; align-items: center; gap: 2px; color: var(--dim); font-size: 11px; }
+.fontBar .cnum input { width: 48px; }
+.fontBar input[type=color] { width: 26px; height: 22px; padding: 0; border: none; background: none; }
+.fontBar .cgrp button { padding: 2px 7px; }
 #stageEmpty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--dim); line-height: 1.7; pointer-events: none; }
 #transport { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel); }
 #transport #tc { margin: 0 8px; min-width: 92px; }
@@ -252,3 +265,46 @@ body[data-page="other"] main { opacity: .35; pointer-events: none; }
 .pagebanner:empty { display: none; }
 .fxscope { margin-bottom: 2px; }
 #newKind { width: auto; }
+.csize { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.csize input[type=range] { flex: 1; min-width: 60px; }
+.fontBar .csize input[type=range] { flex: none; width: 90px; }
+.csize input[type=number] { width: 58px; }
+.csize button { padding: 1px 6px; opacity: .45; }
+.csize.own input[type=number] { color: var(--accent); }
+.csize.own button { opacity: 1; }
+/* The selection bar (selbar.js) */
+.selBar { position: absolute; z-index: 4; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 5px; padding: 3px 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 6px 24px rgba(0,0,0,.5); white-space: nowrap; font-size: 11px; }
+.selBar.hidden { display: none; }
+.selBar [hidden] { display: none !important; }
+.selBar .sbgrp { display: flex; align-items: center; gap: 2px; }
+.selBar .sbgrp + .sbgrp { border-left: 1px solid var(--line); padding-left: 5px; }
+.selBar button { height: 22px; padding: 0 6px; font-size: 11px; }
+.selBar select, .selBar input[type=number] { height: 22px; font-size: 11px; padding: 0 3px; }
+.selBar .sbicon { width: 22px; padding: 0; display: flex; align-items: center; justify-content: center; color: #d0d0d6; }
+.selBar .sbicon svg { width: 15px; height: 15px; }
+.selBar .sbicon:hover { color: #fff; }
+.selBar .sbrel { width: 92px; }
+.selBar .sbfam { width: 104px; }
+.selBar .sbsty { width: 74px; }
+.selBar .sbsize { display: flex; align-items: center; gap: 1px; }
+.selBar .sbscrub { cursor: ew-resize; user-select: none; color: var(--dim); font-weight: 600; padding: 0 3px; }
+.selBar .sbscrub:hover { color: #fff; }
+.selBar .sbsize input { width: 50px; }
+.selBar .sbcol { width: 22px; height: 20px; padding: 0; border: none; background: none; }
+.selBar .sbwrap { color: #c38bff; padding: 0 5px; }
+.selBar .sblook { width: 104px; }
+.selBar .sbout { width: 96px; }
+.selBar .sbseg { display: flex; }
+.selBar .sbseg button { border-radius: 0; margin-left: -1px; }
+.selBar .sbseg button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
+.selBar .sbseg button:last-child { border-radius: 0 5px 5px 0; }
+.selBar .sbspeed button { width: 20px; padding: 0; }
+.selBar .sbdist button { width: 22px; padding: 0; }
+.selBar button.on { background: #3a2a22; border-color: var(--accent); color: #ffd7c2; position: relative; z-index: 1; }
+.selBar .mixed { font-style: italic; color: var(--dim); }
+.selBar .sbmore { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 5px; border-top: 1px solid var(--line); padding-top: 4px; }
+.selBar .sbmore.sboff { opacity: .45; }
+.selBar .sblab { color: var(--dim); font-weight: 600; }
+.selBar .sbdir { width: 104px; }
+.selBar .sbease { width: 92px; }
+.selBar .sbunstyle { color: #ff8f8f; padding: 0 5px; }

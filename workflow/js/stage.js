@@ -1,7 +1,7 @@
 // The stage: Resolve's own render of the frame -- or, in Design mode and with Fast
 // preview, the preview engine's (engine.js) -- with the layers' boxes over it
 // to select, drag, snap and align.
-/* global App, $, Sound, Inspector, Overlays, TA_ENGINE, Counter, addText */
+/* global App, $, Sound, Inspector, Overlays, TA_ENGINE, TA_SEQUENCER, TA_STYLES, Counter, addText, LiveWriter, releaseSoon, toHex, fromHex, charSizeField */
 const Stage = {
     cache: new Map(),       // `${gen}:${frame}:${size}` -> data URL
     inflight: false,
@@ -23,6 +23,7 @@ const Stage = {
         this.canvas.addEventListener('pointermove', (e) => this.move(e));
         this.canvas.addEventListener('pointerup', (e) => this.up(e));
         this.canvas.addEventListener('dblclick', (e) => this.dbl(e));
+        this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
         this.canvas.addEventListener('pointerleave', () => { Overlays.hover = null; if (Overlays.rulers) this.draw(); });
         $('boxes').addEventListener('change', () => this.draw());
         document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => this.align(b.dataset.align)));
@@ -234,6 +235,33 @@ const Stage = {
         return { x1: c[0] - hw, x2: c[0] + hw, y1: 1 - c[1] - hh, y2: 1 - c[1] + hh, estimated: true };
     },
 
+    // The column a layer's lines wrap in, as frame fractions across: Wrap
+    // Width wide, placed by the anchor (left: from the position, right: to
+    // it, centre: around it). With no wrap, the text's own width there.
+    wrapColumn(l) {
+        const v = l.values, b = this.box(l);
+        const w = v.textWrap > 0 ? v.textWrap : b.x2 - b.x1;
+        const cx = (v.textCenter || [0.5, 0.5])[0], ah = v.textAnchorH ?? 1;
+        const x1 = ah === 0 ? cx : ah === 2 ? cx - w : cx - w / 2;
+        return { x1, x2: x1 + w, wraps: v.textWrap > 0 };
+    },
+
+    // A side of a selected layer's wrap column under p (within a few px):
+    // { l, side } or null. Dragging it sets the wrap width.
+    wrapSideAt(p) {
+        const padX = 6 / this.rect.w, padY = 4 / this.rect.h;
+        for (const l of [...App.selectedLayers()].sort((a, b) => b.track - a.track)) {
+            const b = this.box(l), c = this.wrapColumn(l);
+            if (p.y < b.y1 - padY || p.y > b.y2 + padY) continue;
+            // A side inside the text (a word longer than the wrap) takes only
+            // its grip, so the rest of the text still moves it.
+            const onGrip = Math.abs(p.y - (b.y1 + b.y2) / 2) <= 10 / this.rect.h;
+            if (Math.abs(p.x - c.x1) <= padX && (onGrip || c.x1 <= b.x1 + padX)) return { l, side: 'left' };
+            if (Math.abs(p.x - c.x2) <= padX && (onGrip || c.x2 >= b.x2 - padX)) return { l, side: 'right' };
+        }
+        return null;
+    },
+
     // A pointer event on the canvas, in canvas px.
     toPx(e) {
         const r = this.canvas.getBoundingClientRect();
@@ -278,6 +306,15 @@ const Stage = {
         }
         this.canvas.setPointerCapture(e.pointerId);
         const p = this.toFrac(e);
+        // The Sequencer (Quick Apply): a click cues the element under it. Off
+        // an element, a click selects the title under it; nothing is dragged.
+        if (TA_SEQUENCER.on) {
+            const sh = TA_SEQUENCER.hitAt(p);
+            if (sh) { TA_SEQUENCER.click(sh); return; }
+            const l = this.hit(p);
+            if (l && !App.selected.has(l.key)) App.select([l.key]);
+            return;
+        }
         const corner = this.handleAt(p);
         if (corner) {
             const sel = App.selectedLayers();
@@ -294,6 +331,20 @@ const Stage = {
                 boxes: new Map(sel.map((s) => [s.key, Object.assign({}, this.box(s))])),
                 s: 1, begun: false, inflight: false, pending: false, final: false,
             };
+            return;
+        }
+        // A side of the wrap column (the text's own sides, when it does not
+        // wrap yet): the wrap width. The side opposite stays put (Alt: both
+        // sides move, about the middle).
+        const ws = this.wrapSideAt(p);
+        if (ws) {
+            const col = this.wrapColumn(ws.l);
+            this.drag = {
+                kind: 'wrap', key: ws.l.key, col, p0: p, moved: false, side: ws.side, alt: e.altKey,
+                center: (ws.l.values.textCenter || [0.5, 0.5]).slice(), wrap: ws.l.values.textWrap || 0, ah: ws.l.values.textAnchorH ?? 1,
+                origin: new Map(), begun: false, inflight: false, pending: false, final: false,
+            };
+            this.draw();
             return;
         }
         if (this.anchorHandleAt(p)) {
@@ -346,10 +397,12 @@ const Stage = {
             const l = !h && App.layers.length ? this.hit(q) : null;
             const ruler = !h && !l && Overlays.hitRuler(px.x, px.y);
             const g = !h && !l && !ruler && Overlays.hitGuide(px.x, px.y, this.rect);
+            if (!h && App.selected.size && this.wrapSideAt(q)) { this.canvas.style.cursor = 'ew-resize'; return; }
             this.canvas.style.cursor = h ? h.cursor : l ? 'move' : ruler ? (ruler === 'x' ? 'ew-resize' : 'ns-resize') : g ? (g.axis === 'x' ? 'ew-resize' : 'ns-resize') : 'default';
             return;
         }
         const p = this.toFrac(e);
+        if (d.kind === 'wrap') { this.wrapMove(d, p, e.altKey); return; }
         if (d.kind === 'scale') {
             if (d.anchor) this.anchorScaleMove(d, p, e.metaKey || e.ctrlKey);
             else this.scaleMove(d, p, e.altKey, e.metaKey || e.ctrlKey);
@@ -401,7 +454,12 @@ const Stage = {
         this.guides = [];
         d.released = true;
         if (d.moved) this.dragWrite(true);
-        else {
+        else if (d.kind === 'wrap' && d.alt) {
+            // Option-click on a wrap grip: wrapping off (one line per paragraph).
+            this.drag = null;
+            const l = App.layer(d.key);
+            if (l && l.values.textWrap > 0) App.edit({ textWrap: 0 }, { keys: [d.key], label: 'Wrap off' });
+        } else {
             // A click (no drag) on one of several selected layers picks it alone.
             this.drag = null;
             if (d.kind === 'move' && !d.add && App.selected.size > 1) App.select([d.hitKey]);
@@ -410,7 +468,10 @@ const Stage = {
     },
 
     dbl(e) {
+        if (TA_SEQUENCER.on) return;   // two quick clicks cue and uncue; no new text
         const p = this.toFrac(e);
+        // On a wrap grip: nothing (Option-click is wrap off), not a new text.
+        if (this.wrapSideAt(p)) return;
         const l = App.layers.length ? this.hit(p) : null;
         if (l) { this.editText(l); return; }
         const px = this.toPx(e);
@@ -421,76 +482,190 @@ const Stage = {
     },
 
     // Editing a layer's text where it is: a box over the title, its text
-    // selected. Enter keeps it (Shift+Enter is a new line), Esc drops it,
-    // clicking away keeps it. One undo step. Over it, a bar with the title's
-    // font and weight.
+    // selected, each character shown with its own styling. Enter keeps it
+    // (Shift+Enter is a new line), Esc drops the typing, clicking away keeps
+    // it. Over it, a bar: with all the text (or none) selected, the title's
+    // font and weight; with part of it selected, that part's character
+    // styling -- font, style, size, colour, tracking, baseline -- written as
+    // it is changed.
     editText(l) {
         if (this.editor) this.editor.done(true);
         if (this.playing) this.playing = false;
         App.select([l.key]);
         const b = this.box(l), r = this.rect;
-        const ta = document.createElement('textarea');
-        ta.className = 'inlineEdit';
-        ta.rows = 1;
-        ta.value = String(l.values.textString || '');
-        ta.spellcheck = false;
+        const ed = document.createElement('div');
+        ed.className = 'inlineEdit';
+        ed.setAttribute('contenteditable', 'plaintext-only');
+        ed.spellcheck = false;
+        const cur = () => (App.layer(l.key) || l).values;
+        const orig = String(l.values.textString || '');
         const px = Math.max(12, Math.min(40, (l.values.textSize || 0.1) * r.h * 0.8));
-        const w = Math.max(160, (b.x2 - b.x1) * r.w + 24), lines = Math.max(1, ta.value.split('\n').length);
+        const w = Math.max(160, (b.x2 - b.x1) * r.w + 24), lines = Math.max(1, orig.split('\n').length);
         const cx = r.x + (b.x1 + b.x2) / 2 * r.w, cy = r.y + (b.y1 + b.y2) / 2 * r.h;
-        Object.assign(ta.style, {
+        const tc = l.values.textColor;
+        Object.assign(ed.style, {
             left: Math.max(4, Math.min(this.wrap.clientWidth - w - 4, cx - w / 2)) + 'px',
             top: Math.max(4, cy - (lines * px * 1.3 + 12) / 2) + 'px',
-            width: w + 'px', height: (lines * px * 1.3 + 12) + 'px',
+            width: w + 'px', minHeight: (px * 1.3 + 12) + 'px',
             fontSize: px + 'px',
             textAlign: ['left', 'center', 'right'][l.values.textJustify ?? 1] || 'center',
+            color: Array.isArray(tc) ? TA_STYLES.css({ color: tc.join(' ') }).color : '#fff',
         });
-        const bar = this.fontBar(l, (v) => Object.assign(ta.style, {
+
+        // The text and its styling, as code points; positions in the box.
+        const cps = (x) => Array.from(x).length;
+        const textOf = () => ed.textContent;
+        // The styling for `text`: the title's, moved along with any typing.
+        const perFor = (text) => {
+            const v = cur(), was = String(v.textString || '');
+            let st = v.textStyles || '';
+            if (text !== was) st = st && TA_ENGINE.ready ? TA_ENGINE.restyle(was, text, st) : (cps(text) === cps(was) ? st : '');
+            return TA_STYLES.parse(st, cps(text));
+        };
+        // One span per character; hl: [a, b) shown as picked.
+        const paint = (text, per, hl) => {
+            ed.textContent = '';
+            Array.from(text).forEach((ch, i) => {
+                const sp = document.createElement('span');
+                sp.textContent = ch;
+                Object.assign(sp.style, TA_STYLES.css(per[i]));
+                if (hl && i >= hl[0] && i < hl[1]) sp.className = 'csel';
+                ed.appendChild(sp);
+            });
+            ed.appendChild(document.createElement('br'));
+        };
+        const offsetOf = (node, off) => { const rg = document.createRange(); rg.selectNodeContents(ed); rg.setEnd(node, off); return cps(rg.toString()); };
+        const selRange = () => {
+            const s = window.getSelection();
+            if (!s || !s.rangeCount || !ed.contains(s.anchorNode) || !ed.contains(s.focusNode)) return null;
+            const a = offsetOf(s.anchorNode, s.anchorOffset), f = offsetOf(s.focusNode, s.focusOffset);
+            return [Math.min(a, f), Math.max(a, f)];
+        };
+        const setSel = (a, z) => {
+            const n = ed.childNodes.length - 1;
+            const rg = document.createRange();
+            rg.setStart(ed, Math.min(a, n));
+            rg.setEnd(ed, Math.min(z, n));
+            const s = window.getSelection();
+            s.removeAllRanges();
+            s.addRange(rg);
+        };
+
+        let range = null;        // [a, b): the characters picked, kept while the bar has focus
+        const bar = this.fontBar(l, (v) => Object.assign(ed.style, {
             fontFamily: '"' + (v.fontFamily || 'Helvetica Neue') + '", -apple-system, sans-serif',
             fontWeight: /bold|black|heavy/i.test(v.fontStyle || '') ? '700' : /light|thin/i.test(v.fontStyle || '') ? '300' : '400',
             fontStyle: /italic|oblique/i.test(v.fontStyle || '') ? 'italic' : 'normal',
         }));
-        const grow = () => {
-            ta.style.height = 'auto';
-            ta.style.height = (ta.scrollHeight + 2) + 'px';
+        const chars = this.charBar(l, {
+            range: () => range,
+            // Writes `fields` over the picked characters: the text goes too
+            // when it has been typed in since.
+            write: (fields, final) => {
+                if (!range) return;
+                const text = textOf(), v = cur(), vals = {};
+                const per = TA_STYLES.apply(perFor(text), range[0], range[1] - 1, fields);
+                if (text !== String(v.textString || '')) vals.textString = text;
+                vals.textStyles = TA_STYLES.serialise(per);
+                if (document.activeElement !== ed) paint(text, per, range);
+                return vals;
+            },
+            per: () => perFor(textOf()),
+        });
+        bar.el.appendChild(chars.el);
+        let mode = 'text';
+        const place = () => {
             // Above the text, or below it at the top of the stage.
-            const above = ta.offsetTop - bar.el.offsetHeight - 6;
-            bar.el.style.top = (above >= 4 ? above : ta.offsetTop + ta.offsetHeight + 6) + 'px';
-            bar.el.style.left = Math.max(4, Math.min(this.wrap.clientWidth - bar.el.offsetWidth - 4, ta.offsetLeft)) + 'px';
+            const above = ed.offsetTop - bar.el.offsetHeight - 6;
+            bar.el.style.top = (above >= 4 ? above : ed.offsetTop + ed.offsetHeight + 6) + 'px';
+            bar.el.style.left = Math.max(4, Math.min(this.wrap.clientWidth - bar.el.offsetWidth - 4, ed.offsetLeft)) + 'px';
         };
+        const setMode = (m) => {
+            if (m === mode) { if (m === 'chars') chars.show(); return; }
+            mode = m;
+            bar.el.classList.toggle('chars', m === 'chars');
+            if (m === 'chars') chars.show();
+            place();
+        };
+        // Part of the text picked: its character styling; all or none: the title's font.
+        const onSel = () => {
+            if (document.activeElement !== ed) return;
+            const rg = selRange();
+            if (!rg) return;
+            range = rg;
+            const n = cps(textOf());
+            setMode(rg[1] > rg[0] && !(rg[0] === 0 && rg[1] >= n) ? 'chars' : 'text');
+        };
+        document.addEventListener('selectionchange', onSel);
+
         let closed = false;
         const done = (keep) => {
             if (closed) return;
             closed = true;
             this.editor = null;
             window.removeEventListener('pointerdown', away, true);
-            const v = ta.value;
-            ta.remove();
+            document.removeEventListener('selectionchange', onSel);
+            const v = textOf();
+            ed.remove();
             bar.el.remove();
-            if (keep && v !== String(l.values.textString || '')) App.edit({ textString: v }, { keys: [l.key], label: 'Edit text' });
+            if (keep && v !== String(cur().textString || '')) App.edit({ textString: v }, { keys: [l.key], label: 'Edit text' });
         };
-        ta.addEventListener('keydown', (e) => {
+        ed.addEventListener('keydown', (e) => {
             e.stopPropagation();
             if (e.key === 'Escape') { e.preventDefault(); done(false); }
             else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); }
+            else if (e.key === 'Enter') { e.preventDefault(); insertPlain('\n'); }
         });
-        ta.addEventListener('input', grow);
+        // Typed-in text as a plain "\n" character: the browser's own line
+        // break (a <div> or <br>) is not in textContent, so it would be lost.
+        const insertPlain = (str) => {
+            const s = window.getSelection();
+            if (!s || !s.rangeCount || !ed.contains(s.getRangeAt(0).startContainer)) return;
+            const rg = s.getRangeAt(0);
+            rg.deleteContents();
+            const sp = document.createElement('span');
+            sp.textContent = str;
+            rg.insertNode(sp);
+            // A last <br> keeps a line break at the end visible (and the caret on it).
+            if (!ed.lastChild || ed.lastChild.nodeName !== 'BR') ed.appendChild(document.createElement('br'));
+            const after = document.createRange();
+            after.setStartAfter(sp);
+            after.collapse(true);
+            s.removeAllRanges();
+            s.addRange(after);
+            ed.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        ed.addEventListener('paste', (e) => {
+            const t = e.clipboardData && e.clipboardData.getData('text/plain');
+            if (t == null) return;
+            e.preventDefault();
+            insertPlain(t.replace(/\r\n?/g, '\n'));
+        });
+        ed.addEventListener('input', place);
         // Leaving both the text and its bar, or a press anywhere else, keeps it.
-        // (A menu of the bar's that is open may take the window's focus: not leaving.)
-        const inside = (n) => n && (n === ta || bar.el.contains(n));
+        // (A menu or colour picker of the bar's that is open may take the
+        // window's focus: not leaving.)
+        const inside = (n) => n && (n === ed || ed.contains(n) || bar.el.contains(n));
         const away = (e) => { if (!inside(e.target)) done(true); };
         window.addEventListener('pointerdown', away, true);
-        ta.addEventListener('blur', (e) => { if (!inside(e.relatedTarget)) done(true); });
+        ed.addEventListener('blur', (e) => {
+            if (!inside(e.relatedTarget)) { done(true); return; }
+            // Into the bar: the picked characters stay lit.
+            if (mode === 'chars' && range) paint(textOf(), perFor(textOf()), range);
+        });
+        ed.addEventListener('focus', () => { for (const sp of ed.querySelectorAll('.csel')) sp.classList.remove('csel'); });
         bar.el.addEventListener('focusout', (e) => { if (!inside(e.relatedTarget) && document.hasFocus()) done(true); });
         bar.el.addEventListener('keydown', (e) => {
             e.stopPropagation();
-            if (e.key === 'Escape') { e.preventDefault(); ta.focus(); }
+            if (e.key === 'Escape') { e.preventDefault(); ed.focus(); if (range) setSel(range[0], range[1]); }
         });
-        bar.el.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'SELECT') e.preventDefault(); });
-        this.wrap.append(ta, bar.el);
-        grow();
-        ta.focus();
-        ta.select();
-        this.editor = { el: ta, done, key: l.key, bar };
+        bar.el.addEventListener('mousedown', (e) => { if (!['SELECT', 'INPUT'].includes(e.target.tagName)) e.preventDefault(); });
+        paint(orig, perFor(orig), null);
+        this.wrap.append(ed, bar.el);
+        place();
+        ed.focus();
+        setSel(0, cps(orig));
+        this.editor = { el: ed, done, key: l.key, bar };
     },
 
     // The bar over a text being edited: its font and its weight (the font's
@@ -498,11 +673,14 @@ const Stage = {
     fontBar(l, look) {
         const el = document.createElement('div');
         el.className = 'fontBar';
+        const grp = document.createElement('div');
+        grp.className = 'lgrp';
         const fam = Object.assign(document.createElement('select'), { title: 'Font' });
         const sty = Object.assign(document.createElement('select'), { title: 'Weight and style' });
         const now = () => (App.layer(l.key) || l).values;
         for (const f of Inspector.desc('textFont').options || []) fam.add(new Option(f, f));
-        el.append(fam, sty);
+        grp.append(fam, sty);
+        el.append(grp);
         fam.onchange = () => App.edit({ fontFamily: fam.value, fontStyle: sty.value || undefined }, { keys: [l.key], label: 'Font' });
         sty.onchange = () => App.edit({ fontFamily: now().fontFamily, fontStyle: sty.value }, { keys: [l.key], label: 'Font style' });
         const update = async () => {
@@ -520,6 +698,130 @@ const Stage = {
         return { el, update };
     },
 
+    // The character half of that bar, for part of the text picked: font,
+    // style, size, colour, tracking and baseline of those characters. Each
+    // change is written as it is made -- the fields changed since the
+    // characters were picked, the others left as each character has them --
+    // one undo step per finished change. io: range() the picked [a, b),
+    // per() the styling now, write(fields, final) -> the values to write.
+    charBar(l, io) {
+        const el = document.createElement('div');
+        el.className = 'cgrp';
+        const mk = (tag, props) => Object.assign(document.createElement(tag), props);
+        const count = mk('span', { className: 'ccount' });
+        const font = mk('select', { title: 'Font of the picked characters' });
+        font.add(new Option('Text font', ''));
+        for (const f of Inspector.desc('textFont').options || []) font.add(new Option(f, f));
+        const style = mk('input', { className: 'cstyle', placeholder: 'Style', title: 'Style of the picked characters: Bold, Italic…' });
+        const list = mk('datalist', { id: 'cstyles' + Math.random().toString(36).slice(2) });
+        style.setAttribute('list', list.id);
+        const num = (title, step, ph, label) => {
+            const w = mk('label', { className: 'cnum', title });
+            const i = mk('input', { type: 'number', step, placeholder: ph });
+            w.append(document.createTextNode(label), i);
+            return [w, i];
+        };
+        let sizeMult = '';
+        const sz = charSizeField(() => (App.layer(l.key) || l).values.textSize, (m, final) => { sizeMult = m; push('size', final); });
+        const useCol = mk('input', { type: 'checkbox', title: 'Give the picked characters their own colour' });
+        const col = mk('input', { type: 'color', title: 'Colour of the picked characters' });
+        const [trackW, track] = num('Tracking: extra space after each picked character', 0.01, '0', '↔');
+        const [baseW, base] = num('Baseline shift: up (+) or down (-)', 0.01, '0', '↕');
+        const clear = mk('button', { textContent: '✕', title: 'Clear the picked characters\' styling' });
+        el.append(count, font, style, list, sz.el, useCol, col, trackW, baseW, clear);
+
+        const live = new LiveWriter('Character styling', [l.key]);
+        let touched = new Set(), shownFor = '';
+        const fill = () => {
+            const rg = io.range();
+            if (!rg) return;
+            const f = io.per()[rg[0]] || {};
+            const n = rg[1] - rg[0];
+            count.textContent = n + (n === 1 ? ' char' : ' chars');
+            font.value = f.font || '';
+            if (f.font && font.value !== f.font) { font.add(new Option(f.font, f.font)); font.value = f.font; }
+            style.value = f.style || '';
+            sizeMult = f.size || '';
+            sz.show(f.size);
+            useCol.checked = !!f.color;
+            const c = f.color ? f.color.split(' ').map(Number) : [1, 1, 1];
+            col.value = toHex(c[0], c[1], c[2]);
+            track.value = f.track || '';
+            base.value = f.base || '';
+            const fam = f.font || (App.layer(l.key) || l).values.fontFamily || '';
+            list.innerHTML = '';
+            for (const x of (TA_ENGINE.families && TA_ENGINE.families.get(fam)) || []) list.appendChild(new Option(x, x));
+        };
+        const values = () => {
+            const [r, g, b] = fromHex(col.value);
+            return {
+                font: font.value, style: style.value, size: sizeMult,
+                color: useCol.checked ? [r, g, b, 1].map((x) => Math.round(x * 1000) / 1000).join(' ') : null,
+                track: track.value, base: base.value,
+            };
+        };
+        const push = (name, final) => {
+            touched.add(name);
+            const all = values(), fields = {};
+            for (const k of touched) fields[k] = all[k];
+            const vals = io.write(fields, final);
+            if (vals) live.send(vals, final);
+        };
+        const watch = (i, name) => {
+            i.addEventListener('input', () => push(name, false));
+            i.addEventListener('change', () => push(name, true));
+            i.addEventListener('blur', () => releaseSoon(live));
+        };
+        watch(style, 'style'); watch(track, 'track'); watch(base, 'base');
+        font.addEventListener('change', () => { push('font', true); fill(); });
+        col.addEventListener('input', () => { useCol.checked = true; push('color', false); });
+        col.addEventListener('change', () => { useCol.checked = true; push('color', true); });
+        col.addEventListener('blur', () => releaseSoon(live));
+        useCol.addEventListener('change', () => push('color', true));
+        clear.onclick = () => {
+            const vals = io.write({ font: null, style: null, size: null, color: null, track: null, base: null }, true);
+            if (vals) App.edit(vals, { keys: [l.key], label: 'Clear character styling' });
+            touched = new Set();
+            fill();
+        };
+        return {
+            el,
+            // Newly picked characters: their styling in the fields, nothing touched yet.
+            show() {
+                const rg = io.range(), k = rg ? rg.join('-') : '';
+                if (k === shownFor) return;
+                shownFor = k;
+                touched = new Set();
+                fill();
+            },
+        };
+    },
+
+    // A Ctrl-drag of the wrap column's side: the new width, and the position
+    // moved so the other side stays where it was (Alt: about the middle).
+    wrapMove(d, p, alt) {
+        const dx = p.x - d.p0.x;
+        if (!d.moved && Math.abs(dx * this.rect.w) < 2) return;
+        d.moved = true;
+        const MIN = 0.02;
+        let x1 = d.col.x1, x2 = d.col.x2;
+        if (alt) {
+            const mid = (x1 + x2) / 2, edge = (d.side === 'left' ? x1 : x2) + dx;
+            const half = Math.max(MIN / 2, Math.abs(edge - mid));
+            x1 = mid - half; x2 = mid + half;
+        } else if (d.side === 'left') x1 = Math.min(x2 - MIN, x1 + dx);
+        else x2 = Math.max(x1 + MIN, x2 + dx);
+        const w = Math.min(1, x2 - x1);
+        if (d.side === 'left' && !alt) x1 = x2 - w; else x2 = x1 + w;
+        const cx = d.ah === 0 ? x1 : d.ah === 2 ? x2 : (x1 + x2) / 2;
+        const r4 = (x) => Math.round(x * 10000) / 10000;
+        d.values = { textWrap: r4(w), textCenter: [r4(cx), d.center[1]] };
+        const l = App.layer(d.key);
+        if (l) Object.assign(l.values, { textWrap: d.values.textWrap, textCenter: d.values.textCenter.slice() });
+        App.emit('values');
+        this.dragWrite(false);
+    },
+
     // Writes the dragged centres: one undo step for the whole drag, one write
     // in flight, the latest position wins.
     dragWrite(final) {
@@ -529,13 +831,13 @@ const Stage = {
         const undo = !d.begun ? (final ? 'both' : 'begin') : (final ? 'end' : 'none');
         d.begun = true;
         d.inflight = true;
-        const perKey = d.kind === 'scale' ? this.scaleValues(d) : {};
-        if (d.kind !== 'scale') for (const [k, c] of d.origin) perKey[k] = { textCenter: [c[0] + d.dx, c[1] - d.dy] };
-        const before = {};
+        const perKey = d.kind === 'scale' ? this.scaleValues(d) : d.kind === 'wrap' ? { [d.key]: Object.assign({}, d.values) } : {};
+        if (d.kind === 'move') for (const [k, c] of d.origin) perKey[k] = { textCenter: [c[0] + d.dx, c[1] - d.dy] };
+        const before = d.kind === 'wrap' ? { [d.key]: { textWrap: d.wrap, textCenter: d.center.slice() } } : {};
         for (const [k, o] of d.origin) {
             before[k] = d.kind === 'scale' ? { textSize: o.size, textCenter: o.center.slice(), textWrap: o.wrap } : { textCenter: o.slice() };
         }
-        App.edit(null, { perKey, undo, before, label: d.kind === 'scale' ? 'Scale text' : 'Move text' }).then(() => {
+        App.edit(null, { perKey, undo, before, label: d.kind === 'scale' ? 'Scale text' : d.kind === 'wrap' ? 'Wrap width' : 'Move text' }).then(() => {
             d.inflight = false;
             if (final) { if (this.drag === d) this.drag = null; this.updateBounds(); return; }
             if (d.pending) { d.pending = false; const f = d.final; d.final = false; this.dragWrite(f); }
@@ -824,6 +1126,8 @@ const Stage = {
     },
 
     draw() {
+        // The selection bar follows the selection, and hides while dragging.
+        if (typeof SelBar !== 'undefined') queueMicrotask(() => SelBar.place());   // eslint-disable-line no-undef
         const c = this.ctx, r = this.rect;
         c.clearRect(0, 0, this.canvas.width, this.canvas.height);
         if (!App.info) return;
@@ -850,7 +1154,37 @@ const Stage = {
                 c.fillText(App.trackLabel(l), X(b.x1) - 3, Y(b.y1) - 7);
             }
         }
-        if (App.selected.size && !this.playing) {
+        // The wrap column of each selected layer that wraps (and of the one a
+        // Ctrl-drag is changing): its two sides, dashed, with the width.
+        if (!this.playing && !TA_SEQUENCER.on) {
+            const dw = this.drag && this.drag.kind === 'wrap' ? this.drag : null;
+            for (const l of App.selectedLayers()) {
+                const col = this.wrapColumn(l), b = this.box(l);
+                c.save();
+                c.fillStyle = '#c38bff';
+                // The grips: drag one to set the wrap width.
+                for (const x of [col.x1, col.x2]) c.fillRect(Math.round(X(x)) - 2, Y((b.y1 + b.y2) / 2) - 7, 5, 14);
+                if (!(l.values.textWrap > 0) && !(dw && dw.key === l.key)) { c.restore(); continue; }
+                const y1 = Y(b.y1) - 18, y2 = Y(b.y2) + 18;
+                c.fillStyle = 'rgba(195,139,255,0.08)';
+                c.fillRect(X(col.x1), y1, X(col.x2) - X(col.x1), y2 - y1);
+                c.strokeStyle = '#c38bff';
+                c.lineWidth = 2;
+                c.setLineDash([7, 4]);
+                c.beginPath();
+                for (const x of [col.x1, col.x2]) { c.moveTo(Math.round(X(x)) + 0.5, y1); c.lineTo(Math.round(X(x)) + 0.5, y2); }
+                c.stroke();
+                c.setLineDash([]);
+                c.fillStyle = '#c38bff';
+                if (dw && dw.key === l.key) {
+                    c.font = '11px -apple-system, sans-serif';
+                    c.textAlign = 'center';
+                    c.fillText('Wrap ' + (Math.round((l.values.textWrap || 0) * 1000) / 10) + '%', X((col.x1 + col.x2) / 2), y1 - 4);
+                }
+                c.restore();
+            }
+        }
+        if (App.selected.size && !this.playing && !TA_SEQUENCER.on) {
             const u = this.union(App.selectedLayers());
             if (App.selected.size > 1) {
                 c.strokeStyle = 'rgba(232,116,59,0.5)';
@@ -897,6 +1231,7 @@ const Stage = {
         }
         const d = this.drag;
         Overlays.drawGuides(c, r, d && d.kind === 'guide' ? d.g : null);
+        TA_SEQUENCER.draw(c, X, Y);
         if (d && d.kind === 'marquee') {
             c.strokeStyle = 'rgba(61,126,255,0.9)';
             c.fillStyle = 'rgba(61,126,255,0.12)';

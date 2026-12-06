@@ -139,3 +139,6 @@ button.mixed { border-style: dashed !important; }
 .qanchor button.on::after { background: var(--accent); width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; }
 .qlookhead.qfold { justify-content: flex-start; }
 .qlookhead.qfold > label { margin-left: auto; }
+.qseqpick { display: block; width: 100%; margin-top: 6px; padding: 7px 8px; font-size: 12px; }
+.qseqpick.on { background: #3a3415; border-color: #ffd833; color: #ffe98a; }
+.qseqpick.on::before { color: #ffd833; }

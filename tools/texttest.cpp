@@ -133,6 +133,12 @@ int main(int argc, char** argv) {
           "deleting styled characters takes their style with them");
     check(sizes(rta::remapStyles("Hello world", "Hello world", st)) == sizes(st),
           "no edit, no change");
+    check(sizes(rta::remapStyles("Hello world", "HeXY world", st)) == "..22......",
+          "typing over styled characters takes the first one's style");
+    check(sizes(rta::remapStyles("Hello world", "Hello worLD!", st)) == "..222.......",
+          "typing over plain characters stays plain");
+    check(sizes(rta::remapStyles("Hello world", "Hello there", st)) == "..222......",
+          "typing over plain characters just after a styled run stays plain");
     const auto vis = rta::visibleToTextIndex("A b\n c");
     check(vis == std::vector<int>({0, 2, 5}), "character numbers skip spaces and line breaks");
     const auto cps = rta::decodeUtf8("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80\r\nb");

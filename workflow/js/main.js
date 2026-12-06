@@ -1,6 +1,6 @@
 // Wiring: the toolbar, the layer list, the transport, the keyboard, and
 // following Resolve's timeline selection.
-/* global Design, TA_ENGINE, App, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, Split, Picker, Fx, $ */
+/* global Design, TA_ENGINE, App, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, Split, Picker, Fx, SelBar, $ */
 
 function renderLayers() {
     const ul = $('layerList');
@@ -558,7 +558,7 @@ function typing(e) {
     if (a.tagName === 'SELECT' || (a.tagName === 'INPUT' && ['range', 'checkbox', 'radio', 'color', 'button'].includes(a.type))) {
         return !(e.metaKey || e.ctrlKey || e.altKey || e.key === 'Delete' || e.key === 'Backspace');
     }
-    return a.tagName === 'INPUT' || a.tagName === 'TEXTAREA';
+    return a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable;
 }
 
 // Shortcuts that change clips run one after the other: each works on what
@@ -575,6 +575,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     Timebar.init();
     Inspector.init();
     Quick.init();
+    SelBar.init();
     Fx.init();
     if (window.taEvents) window.taEvents.onPage((on) => App.lockPage(on));
     Side.init();

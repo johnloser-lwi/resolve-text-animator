@@ -13,7 +13,7 @@
 //   Sequence  Next cues the next element to start at the playhead (the
 //             panel's or Resolve's, whichever moved last); Back takes the
 //             last cue off, Clear all of them. Writes the Sequence control.
-/* global App, $, TA_EASING, Inspector, Stage, Counter */
+/* global App, $, TA_EASING, TA_ENGINE, Inspector, Stage, Counter */
 (function (root) {
     const E = TA_EASING;
     // Angles are where a unit comes FROM on the way in (y down), and where it
@@ -115,6 +115,13 @@
         return v;
     }
 
+    // Whether a title's values are a look's entrance.
+    function isLook(v, look) {
+        // A title from before Fade existed fades: read its missing value as 1.
+        const val = (n) => v[n] ?? (n === 'fadeIn' ? 1 : NaN);
+        return Object.entries(lookValues(look)).every(([n, x]) => (typeof x === 'number' ? Math.abs(val(n) - x) < 1e-3 : v[n] === x));
+    }
+
     // Which of the named easings a stage's values are, if any.
     function easeName(stage, v) {
         const k = K[stage], t = v[k.ease];
@@ -210,6 +217,165 @@
         },
     };
 
+    // The plugin's cueAllowed (src/animator.cpp): why a cue can't go in, or ''.
+    function cueRefusal(cues, c) {
+        const me = 'element ' + c.index;
+        for (const q of cues) {
+            const other = 'element ' + q.index, at = 'frame ' + q.frame;
+            if (q.frame === c.frame) return at + ' already starts ' + other;
+            if (q.frame < c.frame && q.index >= c.index) return me + ' cannot start after ' + other + ', which starts at ' + at;
+            if (q.frame > c.frame && q.index <= c.index) return me + ' cannot start before ' + other + ', which starts at ' + at;
+        }
+        return '';
+    }
+
+    // The Sequencer: while it is on, the stage shows each element of the
+    // selected titles, numbered in reveal order, and a click on one cues it to
+    // start at the playhead -- the plugin's Sequence By Clicking, on the
+    // panel's stage. Click a cued element at another frame to move its cue
+    // there, on its own frame to take it off; a click that would put elements
+    // out of order is refused, with the reason, and nothing is written.
+    // Temporary: Esc, the button, or leaving Quick Apply turns it off.
+    //
+    // Where each element is comes from the preview engine: the title drawn
+    // once per element with only that element showing (Start At it, One Per
+    // Clip, Isolate), settled at the clip's end. Kept until the title changes.
+    const PALETTE = ['#4fc3f7', '#81c784', '#ba68c8', '#ff8a65', '#4db6ac', '#f06292', '#9575cd', '#aed581'];
+    const Sequencer = {
+        on: false,
+        msg: '',
+        cache: new Map(),    // layer key -> { sig, els: [{ index, x1, y1, x2, y2 }] }
+
+        init() {
+            window.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && this.on) { e.preventDefault(); this.set(false); }
+            });
+            App.on('layers', () => { const keys = new Set(App.layers.map((l) => l.key)); for (const k of this.cache.keys()) if (!keys.has(k)) this.cache.delete(k); });
+        },
+
+        // A font arriving changes where everything is: measure again.
+        hook() {
+            if (this.hooked) return;
+            this.hooked = true;
+            const was = TA_ENGINE.onFiles;
+            TA_ENGINE.onFiles = () => { was(); this.cache.clear(); if (this.on) { Stage.draw(); Quick.updateSeq(); } };
+        },
+
+        set(on) {
+            on = !!on;
+            if (on && !(TA_ENGINE.ready && App.info)) { App.status('The Sequencer needs the preview engine, which has not started', true); on = false; }
+            if (on === this.on) return;
+            if (on) this.hook();
+            this.on = on;
+            this.msg = '';
+            if (on) App.status('Sequencer on: click an element to start it at the playhead (Esc to stop)');
+            Quick.updateSeq();
+            Stage.draw();
+        },
+
+        // The elements of layer l, in reveal order, as fractions of the frame.
+        elements(l) {
+            if (!l.values.textEnable || !TA_ENGINE.ready || !App.info) return [];
+            const f = l.end - 1;
+            const base = Stage.engineLayer(l, f);
+            const vals = Object.assign({}, base.values, { sequence: '', enableIn: 1, enableOut: 0, revealEnd: 0, singleElement: 1, isolate: 1 });
+            const sig = TA_ENGINE.controls(vals) + '|' + base.frames + '|' + base.length + '|' + App.info.width + 'x' + App.info.height;
+            const had = this.cache.get(l.key);
+            if (had && had.sig === sig) return had.els;
+            const d = Stage.engineDims(960);
+            const n = Seq.count(l.values);
+            const els = [];
+            for (let i = 1; i <= (n ?? 400); i++) {
+                const b = TA_ENGINE.measure({ key: '__sequencer', values: Object.assign({}, vals, { revealStart: i }), frames: base.frames, length: base.length }, d.w, d.h, d.k);
+                if (!b) { if (n === null) break; continue; }
+                els.push(Object.assign({ index: i }, b));
+            }
+            // Not kept while a font is still on its way: it is measured again
+            // when it comes.
+            if (!TA_ENGINE.fetching && els.length) this.cache.set(l.key, { sig, els });
+            return els;
+        },
+
+        // The selected titles showing at the panel's frame, top track first.
+        layers() {
+            const f = App.frame;
+            return App.selectedLayers().filter((l) => !l.off && f >= l.start && f < l.end).sort((a, b) => b.track - a.track);
+        },
+
+        // The element under p (fractions), the smallest when boxes overlap.
+        hitAt(p) {
+            const pad = 3 / Math.max(1, Stage.rect.w);
+            for (const l of this.layers()) {
+                let best = null;
+                for (const el of this.elements(l)) {
+                    if (p.x < el.x1 - pad || p.x > el.x2 + pad || p.y < el.y1 - pad || p.y > el.y2 + pad) continue;
+                    const area = (el.x2 - el.x1) * (el.y2 - el.y1);
+                    if (!best || area < best.area) best = { l, el, area };
+                }
+                if (best) return best;
+            }
+            return null;
+        },
+
+        say(msg) { this.msg = msg; Quick.updateSeq(); Stage.draw(); },
+
+        async click({ l, el }) {
+            try { await App.refreshResolveFrame(); } catch { /* the last one read */ }
+            const f = Quick.seqFrame();
+            if (f < l.start || f >= l.end) { this.say('Not cued: the playhead is outside ' + App.label(l)); return; }
+            const cue = { frame: f - l.start, index: el.index };
+            const cues = Seq.parse(l.values.sequence);
+            const mine = cues.findIndex((q) => q.index === cue.index);
+            let label = 'cue element ' + cue.index;
+            if (mine >= 0) {
+                const had = cues.splice(mine, 1)[0];
+                if (had.frame === cue.frame) {
+                    this.msg = '';
+                    await App.edit(null, { perKey: { [l.key]: { sequence: Seq.format(cues) } }, label: 'Sequencer: take element ' + cue.index + ' off' });
+                    App.status('Element ' + cue.index + ' is no longer cued');
+                    return;
+                }
+                label = 'move element ' + cue.index;
+            }
+            const why = cueRefusal(cues, cue);
+            if (why) { this.say('Not cued: ' + why); return; }
+            this.msg = '';
+            await App.edit(null, { perKey: { [l.key]: { sequence: Seq.format(Seq.parse(Seq.format(cues.concat([cue])))) } }, label: 'Sequencer: ' + label });
+            App.status('Element ' + cue.index + ' starts at ' + App.tc(f));
+        },
+
+        // The numbered boxes, over the stage (X, Y: fractions to canvas px).
+        draw(c, X, Y) {
+            if (!this.on) return;
+            c.save();
+            c.font = '600 11px -apple-system, sans-serif';
+            for (const l of this.layers()) {
+                const cues = Seq.parse(l.values.sequence);
+                for (const el of this.elements(l)) {
+                    const cue = cues.find((q) => q.index === el.index);
+                    const x = X(el.x1) - 2, y = Y(el.y1) - 2, w = X(el.x2) - X(el.x1) + 4, h = Y(el.y2) - Y(el.y1) + 4;
+                    c.strokeStyle = cue ? '#ffd833' : PALETTE[(el.index - 1) % PALETTE.length];
+                    c.lineWidth = cue ? 2.5 : 1;
+                    c.strokeRect(x + 0.5, y + 0.5, w, h);
+                    c.fillStyle = c.strokeStyle;
+                    c.textAlign = 'left';
+                    c.textBaseline = 'bottom';
+                    c.fillText(String(el.index), x, y - 1);
+                    if (cue) {
+                        c.textAlign = 'center';
+                        c.textBaseline = 'middle';
+                        c.fillStyle = 'rgba(0,0,0,0.65)';
+                        const t = '@' + cue.frame, tw = c.measureText(t).width + 8;
+                        c.fillRect(x + w / 2 - tw / 2, y + h / 2 - 8, tw, 16);
+                        c.fillStyle = '#ffd833';
+                        c.fillText(t, x + w / 2, y + h / 2);
+                    }
+                }
+            }
+            c.restore();
+        },
+    };
+
     const Quick = {
         stage: 'in',
 
@@ -221,6 +387,7 @@
             App.on('layers', () => this.update());
             App.on('frame', () => this.updateSeq());
             App.on('alignMode', () => this.update());
+            Sequencer.init();
         },
 
         sel() { return App.selectedLayers(); },
@@ -417,6 +584,10 @@
             this.seqBackBtn = mk('Back', null, 'Take the last cue off (Shift+N)', () => this.seqBack());
             this.seqClearBtn = mk('Clear', null, 'Take every cue off: the reveal runs as set again', () => this.seqClear());
             el.appendChild(btns);
+            this.seqPickBtn = h('button', 'qtog qseqpick', 'Sequencer: click the text');
+            this.seqPickBtn.title = 'Shows each element of the selected titles on the stage, numbered in reveal order: click one to start it at the playhead. Click a cued one at another frame to move it, on its own frame to take it off. Esc stops.';
+            this.seqPickBtn.onclick = () => Sequencer.set(!Sequencer.on);
+            el.appendChild(this.seqPickBtn);
             this.seqInfo = h('div', 'qseqinfo dim');
             this.seqList = h('div', 'qseqlist');
             el.append(this.seqInfo, this.seqList);
@@ -465,7 +636,9 @@
             const s = this.sel();
             const l = s[0];
             this.seqList.innerHTML = '';
-            if (!l) { this.seqInfo.textContent = ''; return; }
+            this.seqPickBtn.classList.toggle('on', Sequencer.on);
+            this.seqPickBtn.disabled = !l && !Sequencer.on;
+            if (!l) { this.seqInfo.textContent = Sequencer.on ? 'Sequencer: select a title to sequence it' : ''; return; }
             const cues = Seq.parse(l.values.sequence);
             const f = this.seqFrame();
             const r = Seq.next(l, f);
@@ -474,7 +647,11 @@
                 ? 'Next: ' + r.why
                 : 'Next: element ' + r.cue.index + (r.n ? ' of ' + r.n : '') + ' at ' + App.tc(f) + ' (' + which + ')')
                 + (s.length > 1 ? ' · on ' + s.length + ' layers, each its own' : '');
-            this.seqInfo.classList.toggle('qseqwhy', !!r.why);
+            if (Sequencer.on) {
+                const at = 'Sequencer: click an element to start it at ' + App.tc(f) + ' (' + which + ')';
+                this.seqInfo.textContent = Sequencer.msg || (l.values.textEnable ? at : 'Sequencer: this title reads its input\'s pixels, so its elements can\'t be shown here');
+            }
+            this.seqInfo.classList.toggle('qseqwhy', Sequencer.on ? !!Sequencer.msg : !!r.why);
             this.seqNextBtn.disabled = s.every((x) => Seq.next(x, f).why);
             this.seqBackBtn.disabled = this.seqClearBtn.disabled = !s.some((x) => x.values.sequence);
             for (const c of cues) {
@@ -494,6 +671,18 @@
             el.appendChild(head);
             const ui = { el, rows: [] };
 
+            if (stage === 'in') {
+                // The entrance on or off: off, the text is simply there.
+                const mode = h('div', 'qseg qmode');
+                ui.modes = [['on', 'On'], ['off', 'Off']].map(([id, label]) => {
+                    const btn = h('button', null, label);
+                    btn.title = id === 'on' ? 'The text animates in as set below' : 'No entrance: the text is there from the clip\'s first frame';
+                    btn.onclick = () => this.set({ enableIn: id === 'on' ? 1 : 0 }, 'entrance ' + label);
+                    mode.appendChild(btn);
+                    return [id, btn];
+                });
+                el.appendChild(mode);
+            }
             if (stage === 'out') {
                 // How the exit relates to the entrance.
                 const mode = h('div', 'qseg qmode');
@@ -607,6 +796,14 @@
             for (const stage of ['in', 'out']) {
                 const ui = this.sections[stage], k = K[stage];
                 let enabled = true;
+                if (stage === 'in') {
+                    const off = v.enableIn === 0;
+                    for (const [id, btn] of ui.modes) {
+                        btn.classList.toggle('on', id === (off ? 'off' : 'on'));
+                        btn.classList.toggle('mixed', s.some((l) => (l.values.enableIn === 0) !== off));
+                    }
+                    ui.body.classList.toggle('qoff', off);
+                }
                 if (stage === 'out') {
                     const mode = !v.enableOut ? 'off' : v.linkOut ? (v.mirrorOut ? 'reverse' : 'continue') : 'own';
                     for (const [id, btn] of ui.modes) btn.classList.toggle('on', id === mode);
@@ -624,12 +821,7 @@
                 ui.dist.s.classList.toggle('qdim', v[k.anim] !== 1);
                 for (const [btn, isOn] of ui.toggles) btn.classList.toggle('on', isOn(v));
             }
-            for (const { t, look } of this.lookTiles) {
-                const lv = lookValues(look);
-                // A title from before Fade existed fades: read its missing value as 1.
-                const val = (n) => v[n] ?? (n === 'fadeIn' ? 1 : NaN);
-                t.classList.toggle('on', Object.entries(lv).every(([n, x]) => (typeof x === 'number' ? Math.abs(val(n) - x) < 1e-3 : v[n] === x)));
-            }
+            for (const { t, look } of this.lookTiles) t.classList.toggle('on', isLook(v, look));
         },
 
         // ------------------------------------------------------------ drawing
@@ -716,6 +908,7 @@
             try { localStorage.setItem('ta.side', mode); } catch { /* per-viewer */ }
             for (const b of document.querySelectorAll('#sideMode button')) b.classList.toggle('on', b.dataset.mode === mode);
             $('quick').classList.toggle('hidden', mode !== 'quick');
+            if (mode !== 'quick') Sequencer.set(false);
             $('fxPage').classList.toggle('hidden', mode !== 'fx');
             if (mode === 'fx' && typeof Fx !== 'undefined') Fx.refresh();   // eslint-disable-line no-undef
             for (const id of ['tabs', 'mixedNote', 'groups']) $(id).classList.toggle('hidden', mode !== 'inspector');
@@ -732,7 +925,10 @@
     };
 
     root.Quick = Quick;
+    // For the stage's selection bar (selbar.js): the same buttons, smaller.
+    root.TA_QUICK_PARTS = { ICONS, JUSTIFY, ARRANGE, LOOKS, SPEED, ANIM_DEFAULTS, lookValues, isLook, speedName, BY, DIRS, DIST, EASES, easeValues, easeName, dirName, distName };
     root.TA_QUICK_EASES = EASES;
     root.TA_SEQ = Seq;
+    root.TA_SEQUENCER = Sequencer;
     root.Side = Side;
 })(this);

@@ -903,10 +903,14 @@ std::vector<CharStyle> remapStyles(const std::string& before, const std::string&
   std::vector<CharStyle> out(b.size());
   for (size_t i = 0; i < pre; ++i) out[i] = old[i];
   for (size_t i = 0; i < suf; ++i) out[b.size() - 1 - i] = old[a.size() - 1 - i];
+  // Typed over characters (some were replaced): the new ones take the first
+  // replaced character's style, as typing over a selection does in an editor.
   // Typed inside a styled run -- the characters either side of the edit share a
   // style -- the new characters take it, as they would in any editor.
   const size_t insFrom = pre, insTo = b.size() - suf;
-  if (insTo > insFrom && pre > 0) {
+  if (insTo > insFrom && a.size() - suf > pre) {
+    for (size_t i = insFrom; i < insTo; ++i) out[i] = old[pre];
+  } else if (insTo > insFrom && pre > 0) {
     const CharStyle& left = old[pre - 1];
     const bool inside = suf == 0 ? true : old[a.size() - suf] == left;
     if (inside)

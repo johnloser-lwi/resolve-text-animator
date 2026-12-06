@@ -5,17 +5,25 @@
 
 // Writes a value that changes continuously (a slider, a colour wheel): one
 // undo step from press to release, one write in flight, the latest value wins.
+// The layers it writes are fixed when a change begins (keys: given, as a list
+// or a function, else the selection then): a press elsewhere that selects
+// another layer before the change ends -- the click that closes a colour
+// picker -- does not carry the change over to it.
 class LiveWriter {
-    constructor(label) { this.label = label; this.reset(); }
-    reset() { this.begun = false; this.inflight = false; this.pending = null; this.final = false; this.last = null; this.asked = false; }
+    constructor(label, keys) { this.label = label; this.keysOf = keys; this.reset(); }
+    reset() { this.begun = false; this.inflight = false; this.pending = null; this.final = false; this.last = null; this.asked = false; this.keys = null; }
     send(values, final) {
         this.last = values;
         if (final) this.asked = true;
         if (this.inflight) { this.pending = values; if (final) this.final = true; return; }
         const undo = !this.begun ? (final ? 'both' : 'begin') : (final ? 'end' : 'none');
+        if (!this.begun) {
+            const k = typeof this.keysOf === 'function' ? this.keysOf() : this.keysOf;
+            this.keys = k ? [...k] : [...App.selected];
+        }
         this.begun = true;
         this.inflight = true;
-        App.edit(values, { undo, label: this.label }).then(() => {
+        App.edit(values, { undo, label: this.label, keys: this.keys }).then(() => {
             this.inflight = false;
             if (final) { this.reset(); return; }
             if (this.pending) { const v = this.pending, f = this.final; this.pending = null; this.final = false; this.send(v, f); }
@@ -26,6 +34,31 @@ class LiveWriter {
     // so its undo step in Resolve closes.
     release() { if ((this.begun || this.inflight) && !this.asked && this.last) this.send(this.last, true); }
 }
+// An open colour picker: the first press anywhere else only closes it (that
+// press and its click go nowhere), so the press that ends a colour pick does
+// not also select another clip, leave the text being edited, or press a
+// button. A picker counts as open from the click on its swatch until its
+// change event (the picker closing) or that first press.
+const ColorGuard = (() => {
+    let open = null, eat = false;
+    window.addEventListener('pointerdown', (e) => {
+        eat = false;
+        if (!open || e.target === open) return;
+        const was = open;
+        open = null;
+        if (!was.isConnected) return;
+        eat = true;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+    }, true);
+    window.addEventListener('click', (e) => {
+        if (eat) { eat = false; e.stopImmediatePropagation(); e.preventDefault(); return; }
+        if (e.target instanceof HTMLInputElement && e.target.type === 'color') open = e.target;
+    }, true);
+    window.addEventListener('change', (e) => { if (e.target === open) open = null; }, true);
+    return { get open() { return open; } };
+})();
+
 // After the pointer lets go: a change event, if one is coming, has come by then.
 const releaseSoon = (w) => setTimeout(() => w.release(), 40);
 
@@ -57,6 +90,40 @@ function hexField(onSet) {
     return inp;
 }
 const fmt = (v) => (typeof v === 'number' ? String(Math.round(v * 10000) / 10000) : '');
+
+// The size of picked characters, on a slider and a number, in the text's own
+// Size units (a fraction of the frame's height): an absolute size. The plugin
+// keeps a multiple of the text's size, so this converts both ways. base(): the
+// text's Size now. onPick(multiple, final), the multiple '' when ↺ puts the
+// characters back to the text's size.
+function charSizeField(base, onPick) {
+    const el = document.createElement('div');
+    el.className = 'csize';
+    const range = Object.assign(document.createElement('input'), { type: 'range', min: 0.005, max: 0.4, step: 0.001, title: 'Size of the picked characters (Cmd-drag for fine steps)' });
+    const num = Object.assign(document.createElement('input'), { type: 'number', step: 0.005, min: 0.001, title: 'Size of the picked characters, in the same units as the text\'s Size' });
+    const reset = Object.assign(document.createElement('button'), { textContent: '↺', title: 'Back to the text\'s own size' });
+    el.append(range, num, reset);
+    const b = () => base() || 0.1;
+    const mult = (abs) => String(Math.round(abs / b() * 10000) / 10000);
+    const show = (m) => {
+        const abs = (+m > 0 ? +m : 1) * b();
+        range.max = Math.max(0.4, Math.ceil(abs * 1.5 * 100) / 100);
+        range.value = abs;
+        num.value = fmt(abs);
+        el.classList.toggle('own', +m > 0);
+    };
+    range.addEventListener('input', () => { num.value = fmt(+range.value); el.classList.add('own'); onPick(mult(+range.value), false); });
+    range.addEventListener('change', () => onPick(mult(+range.value), true));
+    num.addEventListener('change', () => {
+        const v = parseFloat(num.value);
+        if (!(v > 0)) return;
+        show(+mult(v));
+        onPick(mult(v), true);
+    });
+    num.addEventListener('keydown', (e) => { if (e.key === 'Enter') num.blur(); });
+    reset.onclick = () => { show(''); onPick('', true); };
+    return { el, show, inputs: [range, num, reset] };
+}
 
 const Inspector = {
     page: 'text',
@@ -451,12 +518,20 @@ const Inspector = {
     },
 
     // Character styling: pick characters in the preview, then set what they
-    // look like. One layer at a time; the positions are its own text's.
+    // look like. One layer at a time; the positions are its own text's. Each
+    // change is written as it is made (the fields you touched, over the
+    // picked characters), and the preview shows every character as styled.
     styles(parent, p) {
         const row = this.row(parent, p);
         row.classList.add('full', 'styles');
         const box = document.createElement('div');
         row.appendChild(box);
+        // A character's styling, roughly, in the preview's own type.
+        const look = (sp, f) => {
+            sp.classList.toggle('st', !!f);
+            sp.style.cssText = '';
+            Object.assign(sp.style, TA_STYLES.css(f));
+        };
         const render = () => {
             const s = this.sel();
             box.innerHTML = '';
@@ -466,13 +541,14 @@ const Inspector = {
             const per = TA_STYLES.parse(v.textStyles, chars.length);
             const prev = document.createElement('div');
             prev.className = 'preview';
-            chars.forEach((ch, i) => {
+            const spans = chars.map((ch, i) => {
                 const sp = document.createElement('span');
                 sp.dataset.i = i;
                 sp.textContent = ch;
-                if (per[i]) sp.classList.add('st');
+                look(sp, per[i]);
                 if (this.charSel && i >= this.charSel[0] && i <= this.charSel[1]) sp.classList.add('hl');
                 prev.appendChild(sp);
+                return sp;
             });
             prev.addEventListener('mouseup', () => {
                 const r = window.getSelection();
@@ -493,15 +569,17 @@ const Inspector = {
             const grid = document.createElement('div');
             grid.className = 'grid';
             const field = (label, el) => { const l = document.createElement('label'); l.textContent = label; grid.append(l, el); return el; };
-            const size = field('Size ×', Object.assign(document.createElement('input'), { type: 'number', step: 0.05, placeholder: '1', value: f.size || '' }));
+            let sizeMult = f.size || '';
+            const sz = charSizeField(() => s[0].values.textSize, (m, final) => { sizeMult = m; push('size', final); });
+            sz.show(f.size);
+            field('Size', sz.el);
             const colW = document.createElement('div');
             colW.className = 'col';
             const useCol = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!f.color, title: 'Use a colour' });
             const parts = f.color ? f.color.split(' ').map(Number) : [1, 1, 1, 1];
             const col = Object.assign(document.createElement('input'), { type: 'color', value: toHex(parts[0], parts[1], parts[2]) });
-            const colHex = hexField((c) => { col.value = c.rgb; useCol.checked = true; });
+            const colHex = hexField((c) => { col.value = c.rgb; useCol.checked = true; push('color', true); });
             colHex.value = col.value.toUpperCase();
-            col.addEventListener('input', () => { useCol.checked = true; colHex.value = col.value.toUpperCase(); });
             colW.append(useCol, col, colHex);
             field('Color', colW);
             const font = field('Font', document.createElement('select'));
@@ -512,26 +590,58 @@ const Inspector = {
             const track = field('Tracking', Object.assign(document.createElement('input'), { type: 'number', step: 0.01, placeholder: '0', value: f.track || '' }));
             const base = field('Baseline', Object.assign(document.createElement('input'), { type: 'number', step: 0.01, placeholder: '0', value: f.base || '' }));
             box.appendChild(grid);
+
+            // Live: each change writes the fields touched so far over the
+            // picked characters (the others keep their own), one undo step
+            // per finished change.
+            // The styling is worked out from this layer's text: it is written
+            // to this layer only, whatever is selected by then.
+            const live = new LiveWriter('Character styling', [s[0].key]);
+            const touched = new Set();
+            const now = () => {
+                const [r, g, b] = fromHex(col.value);
+                return {
+                    size: sizeMult, color: useCol.checked ? [r, g, b, 1].map((x) => Math.round(x * 1000) / 1000).join(' ') : null,
+                    font: font.value, style: style.value, track: track.value, base: base.value,
+                };
+            };
+            const push = (name, final) => {
+                if (!sel) return;
+                touched.add(name);
+                const all = now(), fields = {};
+                for (const k of touched) fields[k] = all[k];
+                const per2 = TA_STYLES.apply(per.slice(), sel[0], sel[1], fields);
+                spans.forEach((sp, i) => look(sp, per2[i]));
+                live.send({ textStyles: TA_STYLES.serialise(per2) }, final);
+            };
+            const watch = (el, name) => {
+                el.addEventListener('input', () => push(name, false));
+                el.addEventListener('change', () => push(name, true));
+                el.addEventListener('blur', () => releaseSoon(live));
+            };
+            watch(style, 'style'); watch(track, 'track'); watch(base, 'base');
+            col.addEventListener('input', () => { useCol.checked = true; colHex.value = col.value.toUpperCase(); push('color', false); });
+            col.addEventListener('change', () => { useCol.checked = true; push('color', true); });
+            col.addEventListener('blur', () => releaseSoon(live));
+            useCol.addEventListener('change', () => push('color', true));
+            font.addEventListener('change', () => push('font', true));
+            for (const el of [...sz.inputs, useCol, col, colHex, font, style, track, base]) el.disabled = !sel;
+
             const btns = document.createElement('div');
             btns.className = 'btns';
-            const write = (per2) => App.edit({ textStyles: TA_STYLES.serialise(per2) }, { label: 'Character styling' });
-            const apply = Object.assign(document.createElement('button'), { textContent: 'Apply to selected' });
-            apply.disabled = !sel;
-            apply.onclick = () => {
-                const [r, g, b] = fromHex(col.value);
-                write(TA_STYLES.apply(per, sel[0], sel[1], {
-                    size: size.value, color: useCol.checked ? [r, g, b, 1].map((x) => Math.round(x * 1000) / 1000).join(' ') : null,
-                    font: font.value, style: style.value, track: track.value, base: base.value,
-                }));
-            };
+            const write = (per2) => App.edit({ textStyles: TA_STYLES.serialise(per2) }, { keys: [s[0].key], label: 'Character styling' });
             const clear = Object.assign(document.createElement('button'), { textContent: 'Clear selected' });
             clear.disabled = !sel;
-            clear.onclick = () => write(TA_STYLES.apply(per, sel[0], sel[1], { size: null, color: null, font: null, style: null, track: null, base: null }));
+            clear.onclick = () => write(TA_STYLES.apply(per.slice(), sel[0], sel[1], { size: null, color: null, font: null, style: null, track: null, base: null }));
             const clearAll = Object.assign(document.createElement('button'), { textContent: 'Clear all' });
             clearAll.onclick = () => { this.charSel = null; App.edit({ textStyles: '' }, { label: 'Character styling' }); };
-            btns.append(apply, clear, clearAll);
+            btns.append(clear, clearAll);
             box.appendChild(btns);
-            if (!sel) { const n = document.createElement('div'); n.className = 'dim'; n.style.marginTop = '6px'; n.textContent = 'Drag across characters above to pick them.'; box.appendChild(n); }
+            const n = document.createElement('div');
+            n.className = 'dim';
+            n.style.marginTop = '6px';
+            n.textContent = sel ? 'Changes apply to the picked characters as you make them.' : 'Drag across characters above to pick them.';
+            box.appendChild(n);
         };
         let last = null;
         return {
