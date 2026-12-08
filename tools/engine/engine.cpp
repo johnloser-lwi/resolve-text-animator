@@ -61,6 +61,7 @@ struct Layer {
   rta::TitleParams params;
   bool textOn = true;
   std::shared_ptr<const rta::TextRaster> raster;
+  std::shared_ptr<const rta::TextRaster> laid;  // ta_chars's, at its own size
   std::map<int, rta::Segmentation> segs;  // by group mode
 };
 
@@ -152,6 +153,7 @@ EMSCRIPTEN_KEEPALIVE const char* ta_missing() {
 EMSCRIPTEN_KEEPALIVE void ta_redraw() {
   for (auto& [id, l] : layers) {
     l.raster.reset();
+    l.laid.reset();
     l.segs.clear();
   }
 }
@@ -236,6 +238,26 @@ EMSCRIPTEN_KEEPALIVE const int* ta_draw(int id, double frames, double length, do
     addBox(comp);
   }
   return box[2] > box[0] ? box : nullptr;
+}
+
+// Where a layer's characters sit at rest (as laid out, before any animation
+// moves them) in a w x h frame: a count, then for each visible character its
+// place in the text (code points), the pen's left and right, the baseline and
+// the em size, as fractions of the frame (x right, y down). Lays the text out
+// without drawing the title, and keeps it for the next ask.
+EMSCRIPTEN_KEEPALIVE const float* ta_chars(int id, int w, int h) {
+  static std::vector<float> at;
+  auto it = layers.find(id);
+  if (it == layers.end() || w <= 0 || h <= 0) return nullptr;
+  Layer& l = it->second;
+  if (!l.laid || l.laid->key != rta::textRasterKey(l.text, w, h)) l.laid = rta::renderText(l.text, w, h);
+  at.assign(1, 0.0f);
+  for (const rta::LaidChar& c : l.laid->chars) {
+    if (c.visibleIndex < 0) continue;
+    at.insert(at.end(), {float(c.textIndex), c.x / w, (c.x + c.advance) / w, c.baseline / h, c.emPx / h});
+    at[0] += 1.0f;
+  }
+  return at.data();
 }
 
 // The page as straight-alpha RGBA, 8-bit.

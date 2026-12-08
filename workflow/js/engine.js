@@ -79,6 +79,25 @@
             return box;
         },
 
+        // Where a layer's characters sit at rest, laid out in a w x h frame
+        // without drawing it: [{ i, x1, x2, y, em }] as frame fractions -- i its
+        // place in the text (code points), x1..x2 the pen's span, y the baseline.
+        chars(l, w, h) {
+            const m = this.m, sig = this.controls(l.values);
+            let s = this.slots.get(l.key);
+            if (!s) { s = { id: this.nextId++, sig: null }; this.slots.set(l.key, s); }
+            if (s.sig !== sig) { m.ccall('ta_layer', null, ['number', 'string'], [s.id, sig]); s.sig = sig; }
+            const p = m.ccall('ta_chars', 'number', ['number', 'number', 'number'], [s.id, w, h]);
+            this.fetchMissing();
+            if (!p) return [];
+            const f = m.HEAPF32, at = p >> 2, n = f[at], out = [];
+            for (let k = 0; k < n; k++) {
+                const o = at + 1 + k * 5;
+                out.push({ i: f[o], x1: f[o + 1], x2: f[o + 2], y: f[o + 3], em: f[o + 4] });
+            }
+            return out;
+        },
+
         // Character styling moved along with an edit of the text.
         restyle(before, after, styles) { return this.m.ccall('ta_restyle', 'string', ['string', 'string', 'string'], [before, after, styles]); },
         defaultFont() { return this.m.ccall('ta_default_font', 'string', [], []); },

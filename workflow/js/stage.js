@@ -1,7 +1,7 @@
 // The stage: Resolve's own render of the frame -- or, in Design mode and with Fast
 // preview, the preview engine's (engine.js) -- with the layers' boxes over it
 // to select, drag, snap and align.
-/* global App, $, Sound, Inspector, Overlays, TA_ENGINE, TA_SEQUENCER, TA_STYLES, Counter, addText, LiveWriter, releaseSoon, toHex, fromHex, charSizeField */
+/* global App, $, Sound, Inspector, Overlays, Spell, TA_ENGINE, TA_SEQUENCER, TA_STYLES, Counter, addText, LiveWriter, releaseSoon, toHex, fromHex, charSizeField */
 const Stage = {
     cache: new Map(),       // `${gen}:${frame}:${size}` -> data URL
     inflight: false,
@@ -23,7 +23,8 @@ const Stage = {
         this.canvas.addEventListener('pointermove', (e) => this.move(e));
         this.canvas.addEventListener('pointerup', (e) => this.up(e));
         this.canvas.addEventListener('dblclick', (e) => this.dbl(e));
-        this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        // A right-click on a typo: its guesses (spell.js); anywhere else, nothing.
+        this.canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); Spell.menu(this.toFrac(e)); });
         this.canvas.addEventListener('pointerleave', () => { Overlays.hover = null; if (Overlays.rulers) this.draw(); });
         $('boxes').addEventListener('change', () => this.draw());
         document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => this.align(b.dataset.align)));
@@ -496,7 +497,10 @@ const Stage = {
         const ed = document.createElement('div');
         ed.className = 'inlineEdit';
         ed.setAttribute('contenteditable', 'plaintext-only');
+        // Typos are underlined by spell.js, not the browser: its own check
+        // passes any word in capitals.
         ed.spellcheck = false;
+        let spell = null;
         const cur = () => (App.layer(l.key) || l).values;
         const orig = String(l.values.textString || '');
         const px = Math.max(12, Math.min(40, (l.values.textSize || 0.1) * r.h * 0.8));
@@ -533,6 +537,7 @@ const Stage = {
                 ed.appendChild(sp);
             });
             ed.appendChild(document.createElement('br'));
+            if (spell) spell.update();
         };
         const offsetOf = (node, off) => { const rg = document.createRange(); rg.selectNodeContents(ed); rg.setEnd(node, off); return cps(rg.toString()); };
         const selRange = () => {
@@ -605,6 +610,7 @@ const Stage = {
             this.editor = null;
             window.removeEventListener('pointerdown', away, true);
             document.removeEventListener('selectionchange', onSel);
+            spell.stop();
             const v = textOf();
             ed.remove();
             bar.el.remove();
@@ -662,6 +668,13 @@ const Stage = {
         bar.el.addEventListener('mousedown', (e) => { if (!['SELECT', 'INPUT'].includes(e.target.tagName)) e.preventDefault(); });
         paint(orig, perFor(orig), null);
         this.wrap.append(ed, bar.el);
+        // A guess picked from a typo's menu goes in as if typed.
+        spell = Spell.watch(ed, (rg, text) => {
+            const s = window.getSelection();
+            s.removeAllRanges();
+            s.addRange(rg);
+            insertPlain(text);
+        });
         place();
         ed.focus();
         setSel(0, cps(orig));
@@ -1154,6 +1167,8 @@ const Stage = {
                 c.fillText(App.trackLabel(l), X(b.x1) - 3, Y(b.y1) - 7);
             }
         }
+        // Typos, underlined where they sit.
+        Spell.draw(c, X, Y, r.h);
         // The wrap column of each selected layer that wraps (and of the one a
         // Ctrl-drag is changing): its two sides, dashed, with the width.
         if (!this.playing && !TA_SEQUENCER.on) {

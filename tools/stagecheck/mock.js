@@ -259,6 +259,14 @@
         fusionCreate: async () => { throw new Error('not in the mock'); },
         clipFrame: async () => { throw new Error('not in the mock'); },
         subtitles: async () => window.mockSubtitles || { from: 'none', subs: [], track: 2 },
+        // Spell check: the words in window.mockTypos are misspelt wherever they stand (lib/spelling.js).
+        spellState: async () => ({ on: true, here: true }),
+        spell: async ({ texts }) => texts.map((t) => {
+            const out = [];
+            for (const w of window.mockTypos || ['quikc', 'si', 'STYEL', 'EASEIR']) for (let i = t.indexOf(w); i >= 0; i = t.indexOf(w, i + 1)) out.push([i, w.length]);
+            return out;
+        }),
+        spellMenu: async ({ word, text, at, len }) => { window.lastSpellMenu = { word, at, len, text }; return window.mockSpellPick || null; },
         readLayout: async ({ name }) => {
             const l = layouts.find((x) => x.name === name);
             if (l && l.layout) return clone(l.layout);
@@ -267,4 +275,5 @@
             return { version: 1, fps: 24, layers: Array.from({ length: n }, (_, i) => ({ relTrack: n - 1 - i, relStart: 0, length: 96, values: { textString: 'Layout ' + i, textSize: 0.08 + i * 0.02, textColorRed: 1, textColorGreen: 0.3 * i, textColorBlue: 0.2, textCenter: [0.5, 0.3 + i * 0.2] } })) };
         },
     };
+    window.taEvents = Object.assign({ onPage() {}, onSpelling(fn) { window.mockSpelling = fn; } }, window.taEvents || {});
 })();

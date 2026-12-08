@@ -10,6 +10,7 @@ const path = require('path');
 
 const { log, DATA_DIR } = require('./lib/log');
 const devhook = require('./lib/devhook');
+const spelling = require('./lib/spelling');
 const { Timeline } = require('./lib/timeline');
 const undoGuard = require('./lib/undoguard');
 
@@ -719,9 +720,10 @@ function createWindow() {
         minHeight: 620,
         backgroundColor: '#1b1b1d',
         title: 'Text Animator Layout',
-        webPreferences: { preload: path.join(__dirname, 'preload.js') },
+        webPreferences: { preload: path.join(__dirname, 'preload.js'), spellcheck: true },
     });
     mainWindow.setMenu(null);
+    spelling.attach(mainWindow, { log, DATA_DIR });
     mainWindow.on('close', (e) => {
         // Layout only left on: put the comp back first, then close.
         if (resetState === 'running') { e.preventDefault(); return; }

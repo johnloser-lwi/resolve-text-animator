@@ -89,6 +89,8 @@ body[data-design="yes"] #design { background: var(--accent); border-color: var(-
 .fontBar select { max-width: 170px; }
 .inlineEdit { white-space: pre-wrap; overflow-wrap: break-word; outline: none; cursor: text; }
 .inlineEdit span.csel { background: rgba(61,126,255,.45); }
+/* Typos in the text being edited (spell.js): drawn over it, the text left alone. */
+::highlight(ta-typo) { text-decoration: underline wavy #ff3b30; text-decoration-skip-ink: none; }
 .fontBar .lgrp { display: flex; gap: 4px; }
 .fontBar .cgrp { display: none; gap: 4px; align-items: center; }
 .fontBar.chars .lgrp { display: none; }

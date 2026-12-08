@@ -10,7 +10,7 @@ em++ -std=c++17 -O3 -msimd128 -fexceptions -Isrc -Iexternal/stb \
   tools/engine/engine.cpp -o workflow/engine/ta-engine.js -lnodefs.js \
   -sMODULARIZE -sEXPORT_NAME=TextAnimatorEngine -sSINGLE_FILE -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=64MB \
   -sSTACK_SIZE=1MB -sFORCE_FILESYSTEM -sENVIRONMENT=web,node \
-  -sEXPORTED_RUNTIME_METHODS=ccall,FS,NODEFS,HEAPU8,HEAP32
+  -sEXPORTED_RUNTIME_METHODS=ccall,FS,NODEFS,HEAPU8,HEAP32,HEAPF32
 # What it was built from, for check_panel.py.
 python3 tools/engine/stamp.py > workflow/engine/built-from.txt
 ls -la workflow/engine

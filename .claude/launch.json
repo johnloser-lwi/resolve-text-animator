@@ -4,8 +4,22 @@
     {
       "name": "stagecheck",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "8765", "--bind", "127.0.0.1"],
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8765",
+        "--bind",
+        "127.0.0.1"
+      ],
       "port": 8765
+    },
+    {
+      "name": "enginecheck",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "tools/enginecheck/serve.js"
+      ],
+      "port": 8766
     }
   ]
 }

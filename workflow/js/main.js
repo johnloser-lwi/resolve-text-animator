@@ -1,6 +1,6 @@
 // Wiring: the toolbar, the layer list, the transport, the keyboard, and
 // following Resolve's timeline selection.
-/* global Design, TA_ENGINE, App, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, Split, Picker, Fx, SelBar, $ */
+/* global Design, TA_ENGINE, App, Spell, Stage, Timebar, Overlays, Inspector, Quick, Side, Layouts, Split, Picker, Fx, SelBar, $ */
 
 function renderLayers() {
     const ul = $('layerList');
@@ -572,6 +572,7 @@ function act(e, fn) {
 window.addEventListener('DOMContentLoaded', async () => {
     Overlays.init();
     Stage.init();
+    Spell.init();
     Timebar.init();
     Inspector.init();
     Quick.init();
